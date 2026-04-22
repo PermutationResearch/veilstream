@@ -220,17 +220,21 @@ PrivacyProxy(store=RedisStore(redis.from_url("redis://localhost")))
 
 Reproducible scripts:
 
-- [`benchmarks/retention.py`](benchmarks/retention.py) — structured-task retention across wrapper formats, anchor lengths, models.
-- [`benchmarks/retention_hard.py`](benchmarks/retention_hard.py) — free-form-task retention with/without the system prompt hint.
+- [`benchmarks/retention.py`](benchmarks/retention.py) — structured-task retention across wrapper formats and anchor lengths.
+- [`benchmarks/retention_hard.py`](benchmarks/retention_hard.py) — free-form-task retention with/without the system prompt hint on one LLM.
+- [`benchmarks/retention_multi_model.py`](benchmarks/retention_multi_model.py) — free-form retention across 7 Venice LLMs (4 non-reasoning + 3 reasoning), run in parallel.
+- [`benchmarks/attack_frequency.py`](benchmarks/attack_frequency.py) — measures how often the false-attribution attack fires under a naive reverser, full-name pseudonyms.
+- [`benchmarks/attack_frequency_firstname.py`](benchmarks/attack_frequency_firstname.py) — same, first-name-only pseudonyms (18% fire rate empirically).
 
 Full results in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-**Headline numbers** (Venice `venice-uncensored`, 2026-04-22):
+**Headline numbers** (Venice AI, 7 models, 2026-04-22 — full tables in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)):
 
-- **Streaming overhead:** <0.1 ms per chunk. Dominated by LLM generation speed.
-- **Detection overhead:** 55–500 ms per user turn, linear in input size. CPU inference.
-- **PASP retention — structured tasks:** 100% exact retention on Unicode / `[[ ]]` / `{{ }}` / `<< >>` wrappers.
-- **PASP retention — free-form tasks:** 0% passive, **100% with system prompt hint**.
+- **Streaming overhead:** <0.1 ms per chunk — invisible against LLM generation speed.
+- **Detection overhead:** 55–500 ms per user turn, linear in input size, on CPU.
+- **False-attribution attack fires 18% of the time** in first-name-pseudonym deployments under a naive (legacy) reverser — and 0% of the time under PASP.
+- **PASP retention, free-form tasks, 7 models:** **68–100% with system prompt hint** (median 93%); 0–19% without. Reasoning models do not degrade retention.
+- **Failure mode is safe.** When the wrapper is stripped, PASP declines to reverse — user sees the fake name, not a wrong real one.
 
 ## Scope
 

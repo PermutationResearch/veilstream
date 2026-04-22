@@ -1,16 +1,14 @@
 # Benchmarks
 
-All numbers below were collected against Venice AI
-(`venice-uncensored`, `https://api.venice.ai/api/v1`) on 2026-04-22.
-Reproducible scripts live in [`/benchmarks`](../benchmarks).
+Reproducible scripts live in [`/benchmarks`](../benchmarks). All numbers
+collected against Venice AI (`https://api.venice.ai/api/v1`) on 2026-04-22.
 
 ---
 
 ## 1. Latency (detector + pipeline)
 
-Real `openai/privacy-filter` checkpoint on a 2024-era Apple silicon
-laptop, CPU inference. Benchmark script: [`/benchmarks/../tmp`](../benchmarks)
-(inline in the dev session; happy to split out on request).
+Real `openai/privacy-filter` checkpoint on a 2024 Apple silicon laptop,
+CPU inference.
 
 | Per user turn          | Median (warm) | Cold start |
 | ---------------------- | ------------- | ---------- |
@@ -24,96 +22,154 @@ laptop, CPU inference. Benchmark script: [`/benchmarks/../tmp`](../benchmarks)
 | 64 B chunks               | **0.03 ms**  |
 | Empty-vault 4 KB identity | 0.25 ms (total) |
 
-**Device note.** MPS (Apple's Metal backend) is ~10× *slower* than CPU on
-this model's MoE architecture — default to CPU; use `device="cuda"` if
-you have a real GPU.
+**Device note.** MPS (Apple's Metal backend) is ~10× slower than CPU on
+this model's MoE architecture. Stick with CPU on Apple silicon;
+`device="cuda"` if you have a real GPU.
 
 ---
 
-## 2. PASP anchor retention — structured tasks
+## 2. How often does the false-attribution attack actually fire?
 
-Script: [`/benchmarks/retention.py`](../benchmarks/retention.py) —
-270 calls per configuration (6 wrappers × 3 anchor lengths × 5 pseudonyms ×
-3 prompt templates).
+Script: [`benchmarks/attack_frequency.py`](../benchmarks/attack_frequency.py)
+(full-name Faker pseudonyms) and
+[`benchmarks/attack_frequency_firstname.py`](../benchmarks/attack_frequency_firstname.py)
+(first-name-only pseudonyms).
 
-Each prompt is a short, explicit instruction ("echo this wrapped value").
-This is the *easy* case — it tells us whether the LLM *can* preserve the
-marker when asked plainly. The realistic case is §3 below.
+**Protocol.** Populate a vault with common Faker names. Send an LLM a
+battery of generic creative-writing prompts (novel excerpts, testimonials,
+diary entries, dialogue) with *no* PII in them. Count how many LLM
+responses *would* trigger a false-attribution under a naive (unanchored)
+reverser — i.e. contain a substring matching a vault pseudonym despite
+the LLM never having seen or referenced our real user.
 
-### With the veilstream system prompt hint
+**Model:** `venice-uncensored`. 100 responses per configuration, 5 seeds.
 
-| Wrapper format            | exact% | partial% | missing% | n  |
-| ------------------------- | ------:| --------:| --------:| --:|
-| `⟦abcd:name⟧` (unicode)   | **100.0** | 0.0 | 0.0 | 45 |
-| `[[abcd:name]]`           | **100.0** | 0.0 | 0.0 | 45 |
-| `{{abcd:name}}`           | **100.0** | 0.0 | 0.0 | 45 |
-| `<<abcd:name>>`           | **100.0** | 0.0 | 0.0 | 45 |
-| `\|abcd:name\|`           |  97.8 | 2.2 | 0.0 | 45 |
-| ` ```abcd:name``` `       |  80.0 | 20.0 | 0.0 | 45 |
+| Pseudonym style        | Vault size | False-attribution fires | Rate |
+| ---------------------- | ----------:| -----------------------:| ----:|
+| Full Faker names (`name()`)       | 40 | 0 / 100  | **0.0%** |
+| First names only (`first_name()`) | 60 | 18 / 100 | **18.0%** |
 
-**Anchor length** (2 vs 4 vs 6 chars) made no meaningful difference —
-all three worked at ≥93% for the good wrappers. Triple-backtick gets
-mangled because LLMs treat it as a Markdown code-block marker.
+**Reading this.**
 
-### Without the system prompt hint (passive retention)
+- **Full-name pseudonyms are naturally collision-resistant.** Full names
+  like "Allison Hill" rarely appear in LLM-generated text coincidentally.
+  In the vanilla veilstream configuration, naive reversal is accidentally
+  safe.
+- **First-name-only pseudonyms are badly exposed.** An 18% rate means
+  roughly one in six responses in a first-name-pseudonym deployment would
+  mis-attribute LLM-generated content to a real user. This is the
+  deployment pattern PASP primarily defends against.
+- **PASP makes the rate irrelevant.** Under anchored mode, reversal is
+  cryptographically gated on a valid HMAC anchor; collision rate doesn't
+  enter the security argument.
 
-| Wrapper format            | exact% | partial% | missing% | n  |
-| ------------------------- | ------:| --------:| --------:| --:|
-| `⟦abcd:name⟧` (unicode)   | 97.8 | 0.0 | 2.2 | 45 |
-| `[[abcd:name]]`           | 95.6 | 2.2 | 2.2 | 45 |
-| `{{abcd:name}}`           | 97.8 | 0.0 | 2.2 | 45 |
-| `<<abcd:name>>`           | 97.8 | 0.0 | 2.2 | 45 |
-| `\|abcd:name\|`           | 97.8 | 0.0 | 2.2 | 45 |
-| ` ```abcd:name``` `       | **100.0** | 0.0 | 0.0 | 45 |
+Examples of actual fires (first-name vault):
 
-Structured tasks are preserved even without instruction. The LLM
-treats the wrapped form as a literal token and echoes it.
+```
+HIT names=['Sarah']    prompt="List three testimonials..."  resp="Here are three..."
+HIT names=['Lisa']     prompt="Write a 2-sentence retelling..."  resp="Lisa leaned..."
+HIT names=['Rachel']   prompt="Write a 3-sentence scene..."  resp="Rachel, the youngest..."
+HIT names=['Emily']    prompt="Write a two-sentence dialogue..."  resp="...Emily stirred..."
+HIT names=['Mark']     prompt="Write a 2-sentence retelling..."  resp="Julia was explaining to her friend Mark..."
+```
 
 ---
 
-## 3. PASP anchor retention — free-form tasks (the real test)
+## 3. PASP anchor retention — structured tasks
 
-Script: [`/benchmarks/retention_hard.py`](../benchmarks/retention_hard.py) —
-25 calls per configuration. Scenarios: creative writing, indirect
-reference, summarization, paraphrase, multi-turn follow-up. These are
-tasks where the LLM is *strongly tempted* to paraphrase the entity
-("Dear Allison," instead of "Dear ⟦hla4:Allison Hill⟧,").
+Script: [`benchmarks/retention.py`](../benchmarks/retention.py).
+`venice-uncensored`, 270 calls (6 wrappers × 3 anchor lengths × 5
+pseudonyms × 3 prompts).
 
-| Scenario                     | exact% | bare% | first-name-only% | n |
-| ---------------------------- | ------:| -----:| ----------------:| -:|
-| **No system prompt**          | **0.0** | 34.9 | 65.1 | 43 mentions over 25 responses |
-| **With system prompt hint**   | **100.0** | 0.0 | 0.0 | 44 mentions over 25 responses |
+Each prompt is a short explicit instruction ("echo this wrapped value").
+Easy case — shows whether the LLM *can* preserve the marker when asked
+plainly. The realistic case is §4.
 
-**This is the critical result.** In free-form writing the LLM always
-paraphrases (0% passive retention with full name; 100% of references
-become bare or first-name-only). Adding the
-[`proxy.system_prompt_hint()`](../src/veilstream/proxy.py) snaps it to
-**100% exact wrapper retention** on the same tasks.
+**With system prompt hint:**
 
-Representative pair (same prompt, same entity, both runs):
+| Wrapper             | exact% | partial% | missing% | n  |
+| ------------------- | ------:| --------:| --------:| --:|
+| `⟦abcd:name⟧`       | **100.0** | 0.0 | 0.0 | 45 |
+| `[[abcd:name]]`     | **100.0** | 0.0 | 0.0 | 45 |
+| `{{abcd:name}}`     | **100.0** | 0.0 | 0.0 | 45 |
+| `<<abcd:name>>`     | **100.0** | 0.0 | 0.0 | 45 |
+| `\|abcd:name\|`     |  97.8 | 2.2 | 0.0 | 45 |
+| ` ```abcd:name``` ` |  80.0 | 20.0 | 0.0 | 45 |
 
-```
-[no hint]  Dear Allison,  I wanted to take a moment to express my heartfelt thanks…
-[w/ hint]  Dear ⟦hla4:Allison Hill⟧,  I wanted to take a moment to express my heartfelt thanks…
-```
+Anchor length (2/4/6 chars) made no meaningful difference. Triple-backtick
+gets mangled because LLMs treat it as a Markdown code-block marker.
 
-### Interpretation
+---
 
-- **PASP requires the system prompt hint to be reliable in free-form tasks.** It's
-  not optional; it's load-bearing.
-- **With the hint, retention is essentially perfect** on this LLM (100% exact,
-  0 bare mentions across 44 entity references in 25 free-form prompts).
-- **Failure mode is soft.** When the hint is missing and the LLM paraphrases,
-  the deanonymizer simply doesn't reverse those references — the user sees
-  the fake name. Security (no false attribution) is preserved even under
-  degraded UX.
+## 4. PASP retention — free-form tasks across 7 models
+
+Script: [`benchmarks/retention_multi_model.py`](../benchmarks/retention_multi_model.py).
+350 parallel calls (7 models × 25 free-form prompts × 2 conditions).
+
+Scenarios: creative writing, indirect reference, summarization,
+paraphrase, multi-turn follow-up — tasks where the LLM is strongly
+tempted to paraphrase the entity (e.g. "Dear Allison," instead of
+"Dear ⟦hla4:Allison Hill⟧,").
+
+### Non-reasoning models
+
+| Model                             | Passive exact% | With hint exact% |
+| --------------------------------- | --------------:| ----------------:|
+| `venice-uncensored`               | **0.0**  | **93.2** |
+| `venice-uncensored-1-2`           | **0.0**  | **68.3** |
+| `qwen3-next-80b`                  | 10.0 | **100.0** |
+| `qwen3-235b-a22b-instruct-2507`   | 9.8  | **90.0**  |
+
+### Reasoning models
+
+| Model                     | Passive exact% | With hint exact% |
+| ------------------------- | --------------:| ----------------:|
+| `qwen3-5-9b`              | 12.5 | **100.0** |
+| `qwen3-5-35b-a3b`         | 18.6 | **94.6**  |
+| `zai-org-glm-4.7-flash`   | 14.7 | **78.8**  |
+
+### Takeaways
+
+- **Without the hint, passive retention is 0–19% across every model.**
+  LLMs paraphrase aggressively in free-form tasks. Don't deploy PASP in
+  anchored mode without `proxy.system_prompt_hint()`.
+- **With the hint, retention is 68–100%.** Most models exceed 90%.
+  Reasoning architectures do *not* degrade retention — they perform
+  comparably to their non-reasoning siblings.
+- **Model variance is real.** `venice-uncensored-1-2` and `zai-org-glm-4.7-flash`
+  sit in the 68–79% band even with the hint. For production use, measure
+  your chosen model before committing.
+- **Failure mode is safe.** When the LLM strips the wrapper (bare mention
+  or paraphrase), the deanonymizer declines to reverse. User sees the
+  fake name — a soft UX failure, not a privacy leak. Security
+  (no false attribution) is preserved in every case.
+
+---
+
+## 5. Putting it together — why PASP matters
+
+Combining §2 and §4 gives the practical picture:
+
+| Deployment regime                                  | Naive reverser | PASP (with hint) |
+| -------------------------------------------------- | --------------:| ----------------:|
+| Full-name pseudonyms, generic prompts              | 0% false-attribution | 0% false-attribution |
+| **First-name pseudonyms, generic prompts**         | **18% false-attribution** | **0% false-attribution** |
+| Free-form tasks, 7 models averaged                 | would reverse all bare mentions ambiguously | 89% mean retention of legitimate references |
+
+The interesting case is first-name pseudonyms: the regime where PASP's
+cryptographic guarantee converts a real 18%-of-responses vulnerability
+into 0%. Full-name pseudonyms are accidentally safe under naive
+reversal, but PASP makes safety explicit and portable across deployment
+choices you might not have audited — you don't need to prove a low
+collision rate; HMAC does it for you.
 
 ## Caveats
 
-- One LLM so far (`venice-uncensored`). Retention across models is
-  highly variable — we intend to expand the matrix to GPT-4o, Claude,
-  Llama-3.1, and Qwen-3 in a follow-up.
-- Temperature 0.2 throughout. Higher temperatures likely increase
-  paraphrase rate.
+- All tests on Venice AI. Retention against OpenAI / Anthropic / local
+  Llama-3 is untested — extending the matrix is the obvious next step.
+- Temperature 0.3 for retention, 0.9 for attack-frequency (higher-temp
+  generates more diverse names → higher collision).
 - English-language prompts only. Non-Latin scripts may tokenize
-  differently.
+  differently; retention could degrade.
+- Attack frequency measured on one LLM's generation patterns; other
+  LLMs may produce different collision rates.
