@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, TypedDict
 from .detector import Detector, Span
 from .policy import Policy
 from .stream import StreamDeanonymizer, build_trie, substitute
-from .vault import VaultState
+from .vault import PASP_DEFAULT_ANCHOR_LEN, VaultState, wrap_pasp
 
 if TYPE_CHECKING:
     from .stores.base import SessionStore
@@ -47,6 +47,8 @@ class Session:
         store: "SessionStore",
         ttl_seconds: int = 60 * 60 * 24,
         max_buffer: int = 1024,
+        anchored: bool = False,
+        anchor_length: int = PASP_DEFAULT_ANCHOR_LEN,
     ) -> None:
         self._session_id = session_id
         self._detector = detector
@@ -54,10 +56,16 @@ class Session:
         self._store = store
         self._ttl = ttl_seconds
         self._max_buffer = max_buffer
+        self._anchored = anchored
+        self._anchor_length = anchor_length
         existing = store.get(session_id)
         self._vault: VaultState = existing if existing is not None else VaultState(session_id)
         self._history: list[Message] = []
         self._pending_user: Message | None = None
+
+    @property
+    def anchored(self) -> bool:
+        return self._anchored
 
     @property
     def session_id(self) -> str:
@@ -87,8 +95,21 @@ class Session:
     def deanonymize(self, text: str) -> str:
         if not text:
             return text
-        trie = build_trie(self._vault.reverse_map())
+        trie = build_trie(self._current_reverse_map())
         return substitute(text, trie)
+
+    def _current_reverse_map(self) -> dict[str, str]:
+        """Pick the reverse map matching the active mode.
+
+        - ``anchored``: keys are ``⟦anchor:pseudonym⟧``. Reversal requires
+          both the pseudonym AND a valid HMAC-derived anchor, so LLM output
+          that coincidentally contains a pseudonym substring cannot be
+          mistakenly reversed (false-attribution is structurally prevented).
+        - ``unanchored``: legacy behavior — keys are bare pseudonyms.
+        """
+        if self._anchored:
+            return self._vault.anchored_reverse_map(self._anchor_length)
+        return self._vault.reverse_map()
 
     def record_assistant_turn(self, pseudonymized_content: str) -> None:
         """Commit the pending user turn and append an assistant turn to history.
@@ -114,7 +135,7 @@ class Session:
         output as the assistant turn (so the caller doesn't also need to
         call ``record_assistant_turn``).
         """
-        deanon = StreamDeanonymizer(self._vault.reverse_map(), max_buffer=self._max_buffer)
+        deanon = StreamDeanonymizer(self._current_reverse_map(), max_buffer=self._max_buffer)
         raw_accum: list[str] = []
         async for chunk in chunks:
             raw_accum.append(chunk)
@@ -225,10 +246,19 @@ class Session:
     def _pseudonym_for(self, real: str, label: str) -> str:
         existing = self._vault.get_pseudonym(label, real)
         if existing is not None:
-            return existing
+            return self._render(existing, reversible=True)
         result = self._policy.apply(real, label, self._vault)
         self._vault.remember(label, real, result.pseudonym, result.reversible)
-        return result.pseudonym
+        return self._render(result.pseudonym, reversible=result.reversible)
+
+    def _render(self, pseudonym: str, *, reversible: bool) -> str:
+        """Wire format for a pseudonym. Anchors only reversible entries in
+        anchored mode — irreversible redactions stay as plain tokens so they
+        cannot be even syntactically reversed."""
+        if not self._anchored or not reversible:
+            return pseudonym
+        anchor = self._vault.anchor_for(pseudonym, self._anchor_length)
+        return wrap_pasp(pseudonym, anchor)
 
     def _persist(self) -> None:
         self._store.put(self._session_id, self._vault, self._ttl)

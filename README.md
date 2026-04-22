@@ -1,47 +1,95 @@
 # veilstream
 
-**Streaming PII proxy for LLM chat.** Built on OpenAI's
-[`privacy-filter`](https://huggingface.co/openai/privacy-filter) (Apache 2.0).
+**Streaming PII proxy for LLM chat, with provenance-anchored reversal.**
+Apache 2.0. Python ≥ 3.10. Built on OpenAI's
+[`privacy-filter`](https://huggingface.co/openai/privacy-filter) (pluggable).
 
-`veilstream` sits between your chat UI and the LLM. On the way out it detects
-PII with Privacy Filter, mints realistic pseudonyms, and keeps a per-session
-vault of the reverse mapping. On the way back it **streams the LLM's
-response with pseudonyms swapped for real values as chunks arrive** — the
-bit no other PII-for-LLM framework does. Pseudonyms that straddle chunk
-boundaries are held in a buffer until the match is disambiguated; partial
-prefixes never leak.
+veilstream sits between your chat UI and the LLM. On the way out it
+detects PII, mints realistic pseudonyms, and keeps a per-session vault. On
+the way back it **streams the LLM's response with pseudonyms reversed live
+as chunks arrive** — tolerating pseudonyms that straddle chunk boundaries,
+partial prefixes, and all the edge cases that trip up existing libraries.
+
+It also introduces a **new algorithm — Provenance-Anchored Streaming
+Pseudonymization (PASP)** — that closes the false-attribution attack every
+prior library silently suffers from. See
+[`docs/CORRECTNESS.md`](docs/CORRECTNESS.md) for the security reduction and
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) for empirical retention
+numbers (100% exact retention on free-form tasks with the system-prompt
+hint applied).
+
+---
+
+## The core problem
+
+When an LLM streams its reply, you can't just run a regex-replace over the
+final string — your user is staring at a half-rendered word. Existing
+libraries (Presidio, LLM Guard, LiteLLM-Presidio, LangChain
+`PresidioReversibleAnonymizer`) solve the batch case but punt on streaming
+or do it naïvely.
+
+They also all have a latent bug: **false attribution**. If the LLM
+generates a name coincidentally matching one of your pseudonyms ("…for
+instance, someone named Alice Smith would…"), they substitute the real
+value in, mis-attributing the LLM's generic text to your real user. That's
+a privacy failure inserted *by the gateway*.
+
+## What veilstream contributes
+
+1. **A correct streaming deanonymizer.** Trie + rolling buffer + a
+   *frontier* of active trie walks. Provably equivalent to batch
+   substitution for any chunking (see `docs/CORRECTNESS.md` §1). Verified
+   with property-based testing over hundreds of Hypothesis-generated
+   cases.
+
+2. **PASP: cryptographically-anchored reversal.** Each reversible
+   pseudonym goes out on the wire as `⟦a:p⟧` where `a` is a 4-char
+   HMAC-derived anchor keyed on a per-session secret. The deanonymizer
+   only reverses fully-anchored matches. An LLM cannot forge a valid
+   anchor, so its coincidental productions of pseudonym strings stay as
+   fake names — **the false-attribution attack is structurally
+   impossible**. Probability of forgery is `~10⁻⁶` per inspection
+   position under the HMAC-PRF assumption.
+
+3. **Per-session multi-turn semantics.** Same real entity maps to same
+   pseudonym within a session; prior turns are stored pseudonymized and
+   never re-detected. The same entity across different sessions gets
+   different pseudonyms (and different anchors).
+
+4. **Pluggable everything.** `Detector`, `Policy`, operators, and
+   `SessionStore` are all protocols. Swap Privacy Filter for Presidio, a
+   regex, or a remote API in one line. Swap operators per category. Ship
+   your own store.
+
+## Quick start
 
 ```python
 from veilstream import PrivacyProxy
 
-proxy = PrivacyProxy(detector="openai/privacy-filter", faker_seed=42)
+proxy = PrivacyProxy(
+    detector="openai/privacy-filter",
+    faker_seed=42,
+    anchored=True,  # enable PASP — recommended
+)
 session = proxy.session(session_id="conv_abc123")
 
 safe_prompt = session.pseudonymize("Hi, I'm Jordan Reed (jordan@example.com).")
-# safe_prompt == "Hi, I'm Allison Hill (donaldgarcia@example.net)."
+# safe_prompt == "Hi, I'm ⟦hla4:Allison Hill⟧ (⟦m3kt:donaldgarcia@example.net⟧)."
 
-messages = [*session.pseudonymized_history, {"role": "user", "content": safe_prompt}]
+messages = [
+    {"role": "system", "content": proxy.system_prompt_hint()},  # tells LLM to preserve markers
+    *session.pseudonymized_history,
+    {"role": "user", "content": safe_prompt},
+]
 resp = await client.chat.completions.create(model="gpt-4o-mini", messages=messages)
-
 final = session.deanonymize(resp.choices[0].message.content)
-# final == "Hi, Jordan! I see your email jordan@example.com ..."
-
+# final restores real values for every properly-anchored mention;
+# bare coincidental matches are left alone.
 session.record_assistant_turn(resp.choices[0].message.content)
 ```
 
-## What it's useful for
-
-- **Chat UIs that can't send customer PII to a third-party LLM.** Your app
-  still sees real names/emails/phones; the LLM only ever sees fakes. The
-  user sees real values in the streamed response.
-- **Audit + incident response.** `session.vault_snapshot()` gives you the
-  full real↔pseudonym map, scoped to that conversation.
-- **Per-tenant isolation.** The same real entity gets different pseudonyms
-  across different `session_id`s. Cross-session leakage is structurally
-  impossible.
-- **Secrets discipline.** API keys and account numbers are redacted
-  irreversibly — they cannot round-trip even if the LLM echoes the
-  redaction placeholder.
+Streaming works the same way — call `session.deanonymize_stream(chunks)`
+over the LLM's async iterable and yield the result to the user.
 
 ## Install
 
@@ -51,24 +99,26 @@ pip install "veilstream[redis]"        # Redis-backed session store
 pip install "veilstream[dev]"          # tests, hypothesis, mypy, ruff
 ```
 
-Python ≥ 3.10. Core deps: `transformers`, `torch`, `faker`.
+Core deps: `transformers`, `torch`, `faker`.
 
-## Why it exists
+## What it's useful for
 
-Every existing PII-for-LLM framework falls short on streaming:
+- **Chat UIs that can't send customer PII to a third-party LLM.** Your
+  app still sees real names/emails/phones; the LLM only sees fakes; the
+  user sees real values in the streamed response.
+- **Audit + incident response.** `session.vault_snapshot()` gives you the
+  full real↔pseudonym map, scoped to that conversation.
+- **Per-tenant isolation.** The same real entity gets different
+  pseudonyms across different `session_id`s. Cross-session leakage is
+  structurally impossible.
+- **Secrets discipline.** API keys and account numbers are redacted
+  irreversibly — they cannot round-trip even if the LLM echoes the
+  redaction placeholder.
+- **Defense against LLM hallucination collisions.** With `anchored=True`,
+  an LLM producing a pseudonym-shaped string by coincidence cannot cause
+  your gateway to mis-attribute it to a real user.
 
-- **Microsoft Presidio** — batch only, no session concept.
-- **LLM Guard** — `Vault` holds session state but `Deanonymize` needs the
-  full LLM response before running.
-- **LiteLLM's Presidio guardrail** — `output_parse_pii` fires after the
-  whole response arrives. Users wait.
-- **LangChain `PresidioReversibleAnonymizer`** — single-shot, built for RAG.
-
-`veilstream` does streaming reversal with a trie + rolling-buffer algorithm
-that's provably equivalent to batch replacement (see the property-based
-test in `tests/test_stream.py`).
-
-## Policy table
+## Policy table (defaults)
 
 | Label              | Mode                              | Reversible |
 | ------------------ | --------------------------------- | ---------- |
@@ -81,16 +131,19 @@ test in `tests/test_stream.py`).
 | `account_number`   | `[REDACTED_ACCOUNT]`              | ✗          |
 | `secret`           | `[REDACTED_SECRET]`               | ✗          |
 
-`Policy.default()` ships the above; `Policy.strict()` redacts everything
-irreversibly; pass a custom `Policy` to the proxy for anything else.
+`Policy.default()` ships the above. `Policy.strict()` redacts everything
+irreversibly. Pass a custom `Policy` to the proxy for anything else. In
+anchored mode, irreversible categories are never wrapped — they cannot
+be reversed even syntactically.
 
 ## Streaming guarantees
 
 The deanonymizer maintains a trie of the session's pseudonym → real map
-and a *frontier* of active trie walks. A buffer position is **confirmed
-safe to emit** only when every surviving walk is at a leaf node — no future
-token could extend any pending match. Edge cases covered by the
-property-based test suite (`tests/test_stream.py`):
+and a *frontier* of active trie walks. A buffer position is
+**confirmed safe to emit** only when every surviving walk is at a leaf
+node — no future token could extend any pending match.
+
+Edge cases covered by [`tests/test_stream.py`](tests/test_stream.py):
 
 - Pseudonym split across chunks.
 - False-positive prefix (`Jordache` vs `Jordan`).
@@ -99,34 +152,44 @@ property-based test suite (`tests/test_stream.py`):
 - Repeated pseudonyms in one response.
 - Unicode and emoji inside pseudonyms.
 
-The correctness invariant is exercised with
-`@given` over random mappings and random chunk boundaries: for any text
-and any chunking, the streaming output must match `substitute(text, trie)`.
+Invariant — *"streaming output = batch output for any chunking"* — is
+exercised with `@given` over random mappings and random chunk boundaries.
 
-## Latency
+## PASP (anchored mode)
 
-Measured against the real `openai/privacy-filter` checkpoint on an
-Apple-silicon laptop (CPU inference — MPS is ~10× slower for this model):
+See [`docs/CORRECTNESS.md`](docs/CORRECTNESS.md) §2 for the security
+reduction and [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) for the
+full threat model.
 
-| Per user turn              | Median (warm) | Cold start |
-| -------------------------- | ------------- | ---------- |
-| Short prompt (~60 B)       | **55 ms**     | 112 ms     |
-| Medium prompt (~400 B)     | **150 ms**    | 485 ms     |
-| Long prompt (~1.6 KB)      | **500 ms**    | 727 ms     |
+**On the wire.** Each reversible pseudonym is wrapped as
+`⟦{anchor}:{pseudonym}⟧` where `anchor = HMAC-SHA256(session_key,
+pseudonym)[:4]` in lowercase base32. Irreversible categories
+(`secret`, `account_number`) are never wrapped.
 
-| Per streaming chunk        | Overhead      |
-| -------------------------- | ------------- |
-| 1 B chunks                 | **0.001 ms**  |
-| 64 B chunks                | **0.03 ms**   |
-| Empty-vault 4 KB pass-through | 0.25 ms (total) |
+**On return.** The trie is keyed on the full `⟦anchor:pseudonym⟧`
+string. An LLM cannot produce a valid anchor without the session key;
+therefore its coincidental pseudonym mentions cannot be reversed.
 
-You pay ~one Privacy Filter forward pass per user turn. Streaming reversal
-is effectively free — orders of magnitude below typical LLM per-token
-generation time.
+**System prompt.** Use `proxy.system_prompt_hint()` in your LLM's
+system message. Benchmark data shows LLMs paraphrase aggressively in
+free-form tasks *without* this instruction (0% wrapper retention) but
+preserve wrappers **100%** of the time *with* it. See
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) §3.
 
-Pass `device="cuda"` (if you have a GPU) for another 3-5× speedup on the
-detector. On Apple silicon, stick with the default CPU — MPS regresses
-this particular architecture.
+## Swapping the detector
+
+`Detector` is a one-method protocol: `detect(text) -> list[Span]`.
+
+```python
+class MyDetector:
+    def detect(self, text):
+        return [{"label": "private_person", "start": 0, "end": 3, "text": "..."}]
+
+proxy = PrivacyProxy(detector=MyDetector(), policy=my_policy)
+```
+
+If you use a detector with different labels, pair it with a `Policy`
+keyed on that detector's label vocabulary.
 
 ## Session stores
 
@@ -145,67 +208,64 @@ from veilstream.stores.redis import RedisStore
 PrivacyProxy(store=RedisStore(redis.from_url("redis://localhost")))
 ```
 
-## Swapping the detector
-
-`Detector` is a one-method protocol: `detect(text) -> list[Span]`. Plug in
-anything — another HuggingFace model, Presidio, a regex, a remote API:
-
-```python
-class MyDetector:
-    def detect(self, text):
-        return [{"label": "private_person", "start": 0, "end": 3, "text": "..."}]
-
-proxy = PrivacyProxy(detector=MyDetector(), policy=my_policy)
-```
-
-If you use a model with different labels, pair it with a `Policy` keyed
-on that model's label vocabulary.
-
 ## Examples
 
-- `examples/openai_proxy.py` — single-turn + streaming against OpenAI.
-- `examples/anthropic_proxy.py` — Anthropic Messages with streaming.
-- `examples/venice_demo.py` — end-to-end demo against Venice (OpenAI-compatible).
-- `examples/fastapi_gateway.py` — drop-in OpenAI-compatible proxy server
-  keyed by `X-Session-Id`.
+- [`examples/openai_proxy.py`](examples/openai_proxy.py) — single-turn + streaming against OpenAI.
+- [`examples/anthropic_proxy.py`](examples/anthropic_proxy.py) — Anthropic Messages with streaming.
+- [`examples/venice_demo.py`](examples/venice_demo.py) — end-to-end demo against Venice (OpenAI-compatible).
+- [`examples/fastapi_gateway.py`](examples/fastapi_gateway.py) — drop-in
+  OpenAI-compatible proxy server keyed by `X-Session-Id`.
+
+## Benchmarks
+
+Reproducible scripts:
+
+- [`benchmarks/retention.py`](benchmarks/retention.py) — structured-task retention across wrapper formats, anchor lengths, models.
+- [`benchmarks/retention_hard.py`](benchmarks/retention_hard.py) — free-form-task retention with/without the system prompt hint.
+
+Full results in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
+**Headline numbers** (Venice `venice-uncensored`, 2026-04-22):
+
+- **Streaming overhead:** <0.1 ms per chunk. Dominated by LLM generation speed.
+- **Detection overhead:** 55–500 ms per user turn, linear in input size. CPU inference.
+- **PASP retention — structured tasks:** 100% exact retention on Unicode / `[[ ]]` / `{{ }}` / `<< >>` wrappers.
+- **PASP retention — free-form tasks:** 0% passive, **100% with system prompt hint**.
 
 ## Scope
 
-**In scope.** Privacy Filter as the default detector (pluggable), per-session
-vault with bidirectional map, per-category operators, streaming-aware
-deanonymization, multi-turn history that never re-runs the detector on
-prior turns, pluggable session store.
+**In scope.** Privacy Filter as the default detector (pluggable),
+per-session vault with bidirectional map, per-category operators,
+streaming-aware deanonymization, multi-turn history that never
+re-runs the detector on prior turns, pluggable session store,
+provenance-anchored reversal.
 
 **Out of scope.** General PII framework, shipping an LLM client, web
 server, image/PDF support, compliance claims. This is a data-minimization
 tool; it does not certify anonymization.
 
-## Tests
+## Testing
 
 ```bash
 pip install -e ".[dev]"
-pytest                                                     # 63 unit tests
+pytest                                                     # 80 unit tests
 OPF_RUN_INTEGRATION=1 pytest tests/test_integration.py     # downloads the model
 ```
 
-Covers the streaming deanonymizer (including 500+ Hypothesis-generated
-chunkings), policy operators, vault round-tripping, multi-turn session
-state, and end-to-end runs against the real Privacy Filter checkpoint.
+Coverage:
+- `tests/test_stream.py` — streaming deanonymizer including 500+ Hypothesis cases.
+- `tests/test_pasp.py` — anchor unforgeability, false-attribution attack blocked, session isolation.
+- `tests/test_policy.py` — every operator.
+- `tests/test_vault.py` — bidirectional mapping, normalization, session key.
+- `tests/test_session.py` — multi-turn state, streaming orchestration.
+- `tests/test_integration.py` — live end-to-end against the real Privacy Filter checkpoint.
 
-## Caveats
+## Documentation
 
-- **Model quirks.** Privacy Filter's `aggregation_strategy="simple"` splits
-  multi-token entities ("Jordan"/"Reed") and sometimes bleeds following
-  tokens into email/URL spans (".com or"). `Session._apply_spans` trims
-  edges and merges adjacent same-label spans, but accuracy is bounded by
-  the detector.
-- **Data minimization, not anonymization.** This library reduces
-  exposure of obvious PII; it does not guarantee re-identification
-  resistance against a motivated adversary with auxiliary information.
-- **Reasoning LLMs.** Some providers (Qwen3, certain GLM variants) emit
-  visible text via `reasoning_content` rather than `content`. Pull the
-  right field before handing chunks to `deanonymize_stream`.
+- [`docs/CORRECTNESS.md`](docs/CORRECTNESS.md) — streaming equivalence proof + anchor unforgeability reduction.
+- [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) — actors, attacks, residuals.
+- [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — reproducible latency and retention measurements.
 
 ## License
 
-Apache 2.0.
+Apache 2.0. See [`LICENSE`](LICENSE).

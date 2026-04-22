@@ -8,6 +8,7 @@ from .detector import Detector, HFDetector
 from .policy import Policy
 from .session import Session
 from .stores.memory import InMemoryStore
+from .vault import PASP_DEFAULT_ANCHOR_LEN
 
 if TYPE_CHECKING:
     from .stores.base import SessionStore
@@ -28,6 +29,8 @@ class PrivacyProxy:
         faker_seed: int | None = None,
         ttl_seconds: int = 60 * 60 * 24,
         max_buffer: int = 1024,
+        anchored: bool = False,
+        anchor_length: int = PASP_DEFAULT_ANCHOR_LEN,
     ) -> None:
         self._detector: Detector
         if detector is None or isinstance(detector, str):
@@ -39,6 +42,8 @@ class PrivacyProxy:
         self._store: SessionStore = store if store is not None else InMemoryStore()
         self._ttl = ttl_seconds
         self._max_buffer = max_buffer
+        self._anchored = anchored
+        self._anchor_length = anchor_length
 
     def session(self, *, session_id: str) -> Session:
         return Session(
@@ -48,6 +53,25 @@ class PrivacyProxy:
             store=self._store,
             ttl_seconds=self._ttl,
             max_buffer=self._max_buffer,
+            anchored=self._anchored,
+            anchor_length=self._anchor_length,
+        )
+
+    def system_prompt_hint(self) -> str:
+        """Instruction block to prepend to the LLM's system prompt when running
+        in anchored mode. Tells the model to preserve ``⟦anchor:name⟧`` markers
+        verbatim when it references those entities. Retention of the markers is
+        what enables the strict-mode deanonymizer to reverse them safely."""
+        if not self._anchored:
+            return ""
+        return (
+            "Some names, emails, phone numbers, and other entities in the user's "
+            "message appear wrapped in a privacy marker of the form "
+            "⟦XXXX:value⟧ where XXXX is a short code. Preserve these markers "
+            "exactly as-is whenever you refer to those entities in your response. "
+            "Do not introduce new markers, do not strip or rewrite existing ones, "
+            "and do not mention the markers themselves — just keep them wrapped "
+            "around the same values."
         )
 
     @property
