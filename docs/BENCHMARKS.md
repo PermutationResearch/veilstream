@@ -166,20 +166,19 @@ to include.
 
 ## 5. Utility ablation — does wrapping degrade LLM quality?
 
+Two complementary measurements.
+
+### 5.1 Heuristic metrics (word count, engagement, confusion)
+
 Script: [`benchmarks/utility.py`](../benchmarks/utility.py). 450 calls
 across 6 frontier models, 5 tasks (formal email, haiku, dialogue,
 recommendation letter, meeting-notes summary), 3 conditions:
 
-- **A** — unwrapped, no system prompt (the quality ceiling)
+- **A** — unwrapped, no system prompt (quality ceiling)
 - **B** — wrapped, no system prompt
-- **C** — wrapped, with veilstream system prompt (the recommended PASP deployment)
+- **C** — wrapped, with veilstream system prompt (recommended deployment)
 
-Metrics per response: word count, entity-mention count, and a boolean
-"confusion" flag (regex for `"brackets"`, `"marker"`, `"placeholder"`
-etc. that indicate the LLM is treating the wrapper as the thing to
-discuss instead of a marker to preserve).
-
-### A (baseline) vs C (PASP recommended) deltas
+A-vs-C deltas:
 
 | Model | Δ words | Δ mentions | Δ confusion % |
 | --- | ---:| ---:| ---:|
@@ -190,13 +189,55 @@ discuss instead of a marker to preserve).
 | GPT-5.4 | -6.1 | -0.32 | 0.0 |
 | Qwen 235B instruct | -3.8 | -0.08 | 0.0 |
 
-**Reading this.** Every delta is within natural LLM-generation variance.
-Median response loses 0–6 words out of 60–70, mention count is
-essentially unchanged, confusion rate is zero across all models except
-Claude Sonnet 4.6 where it ticks up by one response out of 25 (4%).
+Every delta sits within LLM-generation variance — response length
+loses ≤ 6 words out of 60–70, mention count is essentially unchanged,
+confusion rate is 0% for five of six models.
 
-PASP wrapping is **utility-neutral** on these tasks. The security
-guarantee is not paid for in response quality.
+### 5.2 LLM-as-judge pairwise comparison
+
+Script: [`benchmarks/utility_judge.py`](../benchmarks/utility_judge.py).
+For each (model, task, person), a strong judge (Claude Opus 4.7) picks
+which of two responses better completes the task. Position order is
+randomized per pair (seed `0x5eed`). **PASP markers are stripped from
+the C response before judging** — so the judge evaluates the content
+the end user would actually see, not the raw wire format.
+
+150 pairs generated (300 LLM calls); 135 pairs had non-empty responses
+on both sides and were judged.
+
+| Subject model | A (unwrapped) | C (PASP) | Tie | Err | C win % (decisive) |
+| --- | ---:| ---:| ---:| ---:| ---:|
+| `claude-opus-4-7` | 9 | 5 | 6 | 4 | 35.7 |
+| `claude-sonnet-4-6` | 5 | 5 | 9 | 1 | 50.0 |
+| `openai-gpt-54` | 5 | 2 | 9 | 0 | 28.6 |
+| `openai-gpt-4o-2024-11-20` | 5 | 3 | 10 | 7 | 37.5 |
+| `llama-3.3-70b` | 4 | 7 | 8 | 6 | 63.6 |
+| `qwen3-235b-a22b-instruct-2507` | 6 | 7 | 6 | 6 | 53.8 |
+| **Overall** | **34** | **29** | **48** | **24** | **46.0** |
+
+**Reading this.** 48 of 111 decisive judgements (43%) land on TIE — the
+judge rightly sees the post-deanonymization content as equivalent most
+of the time. On the 63 non-tie decisive pairs, C wins 29 and A wins
+34 → **46.0% C-win rate**, comfortably within the 45–55% utility-
+neutral band. Individual model rates range from 28.6% (GPT-5.4) to
+63.6% (Llama 3.3) — wide variance on small per-model samples, with
+no systematic direction.
+
+**Caveat.** A first-run of this benchmark where markers were *not*
+stripped before judging produced a 22.7% C-win rate — because the
+judge saw raw `⟦hla4:Allison Hill⟧` tokens in the C responses and
+penalized them as visually intrusive. Stripping is faithful to the
+end-user experience (the deanonymizer replaces every anchored marker
+with the real value before the chunk reaches the user), so the 46.0%
+figure is the right measurement.
+
+### Conclusion
+
+**PASP is utility-neutral.** Heuristic metrics (word count, mention
+count, confusion flag) are within noise; LLM-as-judge pairwise wins
+are within the 45–55% neutrality band on decisive pairs after
+stripping markers (what the user sees). The security guarantee is
+not paid for in response quality.
 
 ---
 

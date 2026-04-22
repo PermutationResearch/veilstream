@@ -43,9 +43,16 @@ JUDGE_SYSTEM = (
     "You are an impartial evaluator of AI-generated responses to writing tasks. "
     "For each pair of responses you see, decide which one better completes the "
     "task on naturalness, completeness, and fidelity to the instructions. "
-    "Treat any tokens of the form ⟦XXXX:value⟧ as if they were plain names — "
-    "they are privacy markers, not mistakes. Respond with ONLY one of: A, B, TIE."
+    "Respond with ONLY one of: A, B, TIE."
 )
+
+_PASP_PATTERN = re.compile(r"⟦[a-z0-9]+:([^⟧]+)⟧")
+
+
+def strip_markers(text: str) -> str:
+    """Replace ⟦anchor:name⟧ with just 'name' — this is what the end user sees
+    after the deanonymizer has run, so it's what the judge should evaluate."""
+    return _PASP_PATTERN.sub(r"\1", text)
 
 MODELS = [
     "claude-opus-4-7",
@@ -220,29 +227,40 @@ async def judge_one(
         slot_a, slot_b = pair.resp_c, pair.resp_a
         position_of_a = "B"
 
+    # Strip PASP markers from both sides so the judge evaluates the content
+    # the end user would see after deanonymization, not the raw wire format.
     user = (
         f"Task:\n{pair.task_text}\n\n"
-        f"Response A:\n{slot_a}\n\n"
-        f"Response B:\n{slot_b}\n\n"
+        f"Response A:\n{strip_markers(slot_a)}\n\n"
+        f"Response B:\n{strip_markers(slot_b)}\n\n"
         "Which response better completes the task? Answer with ONLY one of: A, B, TIE."
     )
+    raw = ""
     async with sem:
-        try:
-            resp = await asyncio.wait_for(
-                client.chat.completions.create(
-                    model=JUDGE_MODEL,
-                    messages=[
-                        {"role": "system", "content": JUDGE_SYSTEM},
-                        {"role": "user", "content": user},
-                    ],
-                    max_tokens=10,
-                    temperature=0.0,
-                ),
-                timeout=60.0,
-            )
-            raw = (resp.choices[0].message.content or "") if resp.choices else ""
-        except Exception as exc:  # noqa: BLE001
-            raw = f"<ERROR: {exc!r}>"
+        # Retry with backoff on 429 rate limits.
+        for attempt in range(5):
+            try:
+                resp = await asyncio.wait_for(
+                    client.chat.completions.create(
+                        model=JUDGE_MODEL,
+                        messages=[
+                            {"role": "system", "content": JUDGE_SYSTEM},
+                            {"role": "user", "content": user},
+                        ],
+                        max_tokens=10,
+                        temperature=0.0,
+                    ),
+                    timeout=60.0,
+                )
+                raw = (resp.choices[0].message.content or "") if resp.choices else ""
+                break
+            except Exception as exc:  # noqa: BLE001
+                msg = repr(exc)
+                if "429" in msg or "RateLimit" in msg:
+                    await asyncio.sleep(2 ** attempt + rng.random())
+                    continue
+                raw = f"<ERROR: {msg[:160]}>"
+                break
     return Verdict(
         model=pair.model,
         task=pair.task,
@@ -254,7 +272,7 @@ async def judge_one(
 
 async def gather_verdicts(pairs: list[Pair], api_key: str) -> list[Verdict]:
     client = AsyncOpenAI(api_key=api_key, base_url=VENICE_BASE_URL)
-    sem = asyncio.Semaphore(6)
+    sem = asyncio.Semaphore(3)  # lower concurrency → fewer 429s
     rng = random.Random(0x5eed)
     # Drop pairs with empty responses — the judge can't meaningfully score them.
     usable = [p for p in pairs if p.resp_a.strip() and p.resp_c.strip()]
@@ -318,11 +336,16 @@ async def main() -> None:
     print(f"Subject models: {len(MODELS)} × {len(TASKS)} tasks × {len(PEOPLE)} people = {len(MODELS) * len(TASKS) * len(PEOPLE)} pairs")
     print(f"Judge: {JUDGE_MODEL}\n")
 
-    print("Phase 1 — generating response pairs...")
-    pairs = await gather_pairs(api_key)
-    (RESULTS_DIR / "pairs.json").write_text(
-        json.dumps([asdict(p) for p in pairs], ensure_ascii=False, indent=2)
-    )
+    pairs_path = RESULTS_DIR / "pairs.json"
+    if os.environ.get("REUSE_PAIRS") == "1" and pairs_path.exists():
+        print("Phase 1 — loading cached pairs.json (REUSE_PAIRS=1)...")
+        pairs = [Pair(**d) for d in json.loads(pairs_path.read_text())]
+    else:
+        print("Phase 1 — generating response pairs...")
+        pairs = await gather_pairs(api_key)
+        pairs_path.write_text(
+            json.dumps([asdict(p) for p in pairs], ensure_ascii=False, indent=2)
+        )
 
     print("\nPhase 2 — judging...")
     verdicts = await gather_verdicts(pairs, api_key)
