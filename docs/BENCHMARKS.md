@@ -101,48 +101,64 @@ gets mangled because LLMs treat it as a Markdown code-block marker.
 
 ---
 
-## 4. PASP retention — free-form tasks across 7 models
+## 4. PASP retention — 13 frontier LLMs
 
-Script: [`benchmarks/retention_multi_model.py`](../benchmarks/retention_multi_model.py).
-350 parallel calls (7 models × 25 free-form prompts × 2 conditions).
+Script: [`benchmarks/retention_frontier.py`](../benchmarks/retention_frontier.py).
+650 parallel calls (13 models × 25 free-form prompts × 2 conditions).
+Per-call timeouts (60s non-reasoning, 120s reasoning). All calls
+succeeded — **0 errors, 0 timeouts** across the run.
 
 Scenarios: creative writing, indirect reference, summarization,
-paraphrase, multi-turn follow-up — tasks where the LLM is strongly
+paraphrase, multi-turn follow-up. Tasks where the LLM is strongly
 tempted to paraphrase the entity (e.g. "Dear Allison," instead of
 "Dear ⟦hla4:Allison Hill⟧,").
 
-### Non-reasoning models
+### Results
 
-| Model                             | Passive exact% | With hint exact% |
-| --------------------------------- | --------------:| ----------------:|
-| `venice-uncensored`               | **0.0**  | **93.2** |
-| `venice-uncensored-1-2`           | **0.0**  | **68.3** |
-| `qwen3-next-80b`                  | 10.0 | **100.0** |
-| `qwen3-235b-a22b-instruct-2507`   | 9.8  | **90.0**  |
-
-### Reasoning models
-
-| Model                     | Passive exact% | With hint exact% |
-| ------------------------- | --------------:| ----------------:|
-| `qwen3-5-9b`              | 12.5 | **100.0** |
-| `qwen3-5-35b-a3b`         | 18.6 | **94.6**  |
-| `zai-org-glm-4.7-flash`   | 14.7 | **78.8**  |
+| Family | Model | Passive | With hint |
+| --- | --- | ---:| ---:|
+| Anthropic | `claude-opus-4-7` | 11.1% | **100.0%** |
+| Anthropic | `claude-sonnet-4-6` | 4.9% | **100.0%** |
+| OpenAI | `gpt-5.4` (openai-gpt-54) | 25.0% | **100.0%** |
+| OpenAI | `gpt-5.4-mini` | 20.0% | **100.0%** |
+| OpenAI | `gpt-4o-2024-11-20` | 2.3% | **100.0%** |
+| Google | `gemini-3-1-pro-preview` | 11.5% | 96.4% |
+| Google | `gemini-3-flash-preview` | 10.7% | 92.3% |
+| xAI | `grok-4-20` | 11.1% | **100.0%** |
+| xAI | `grok-41-fast` | 13.6% | 95.1% |
+| Meta | `llama-3.3-70b` | 0.0% | 74.6% |
+| Alibaba | `qwen3-235b-a22b-instruct-2507` | 4.8% | 95.1% |
+| Alibaba | `qwen3-235b-a22b-thinking-2507` *(reasoning)* | 17.1% | **100.0%** |
+| Zhipu | `zai-org-glm-4.7` *(reasoning)* | 9.8% | **100.0%** |
+| **Median** | | **11.1%** | **100.0%** |
+| **Mean** | | **10.9%** | **96.4%** |
 
 ### Takeaways
 
-- **Without the hint, passive retention is 0–19% across every model.**
-  LLMs paraphrase aggressively in free-form tasks. Don't deploy PASP in
-  anchored mode without `proxy.system_prompt_hint()`.
-- **With the hint, retention is 68–100%.** Most models exceed 90%.
-  Reasoning architectures do *not* degrade retention — they perform
-  comparably to their non-reasoning siblings.
-- **Model variance is real.** `venice-uncensored-1-2` and `zai-org-glm-4.7-flash`
-  sit in the 68–79% band even with the hint. For production use, measure
-  your chosen model before committing.
-- **Failure mode is safe.** When the LLM strips the wrapper (bare mention
-  or paraphrase), the deanonymizer declines to reverse. User sees the
-  fake name — a soft UX failure, not a privacy leak. Security
-  (no false attribution) is preserved in every case.
+- **Without the hint, passive retention is 0–25%.** LLMs paraphrase
+  aggressively in free-form tasks. Don't deploy PASP in anchored mode
+  without `proxy.system_prompt_hint()`.
+- **With the hint, 8 of 13 models hit exactly 100%** (all Anthropic, all
+  OpenAI, grok-4-20, qwen-thinking, glm-4.7). Four more sit at
+  92–97%. Only Llama 3.3 70B underperforms at 74.6%.
+- **Reasoning models preserve wrappers at least as well as
+  non-reasoning.** `qwen3-235b-thinking` hits 100% (vs 95.1% for its
+  instruct sibling); `glm-4.7` also reaches 100%. The thinking process
+  doesn't strip markers.
+- **Provider consistency.** Within Anthropic and OpenAI, every model
+  tested hits 100%. Gemini lags by 4-8 points. Llama is the outlier at
+  75% — its "bare" paraphrases (~15 out of 59 mentions) are the culprit.
+- **Failure mode stays safe.** When a model strips the wrapper, the
+  deanonymizer declines to reverse — user sees the fake name, not a
+  mis-attributed real one. Security (no false attribution) holds at
+  100% in every cell of the table.
+
+### DeepSeek note
+
+`deepseek-v3.2` via Venice's serverless endpoint was 3–5× slower than
+the other models during our first run and was dropped from the default
+matrix. Uncomment it in [`retention_frontier.py`](../benchmarks/retention_frontier.py)
+to include.
 
 ---
 

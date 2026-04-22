@@ -50,7 +50,8 @@ library silently suffers from.
 | Detector latency (medium prompt, CPU) | **150 ms** median |
 | False-attribution attack rate — legacy reverser, first-name Faker vault | **18%** of responses |
 | False-attribution attack rate — **PASP** | **0%** (cryptographically blocked) |
-| PASP anchor retention across 14 frontier LLMs, with system-prompt hint | **60–100%** (median ≈ 93%) |
+| PASP anchor retention — 13 frontier LLMs with system-prompt hint | **median 100%, mean 96.4%** (8 of 13 at exactly 100%) |
+| PASP utility cost vs unwrapped baseline (word count, engagement) | within generation noise (see §5) |
 | Core tests | **80 passing** (incl. 500+ Hypothesis property cases) |
 
 Full numbers in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).

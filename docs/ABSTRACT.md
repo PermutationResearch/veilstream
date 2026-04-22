@@ -41,17 +41,19 @@ Empirically, we measure two things. First, in a first-name-pseudonym
 deployment under a naive (legacy) reverser, the false-attribution
 attack fires in **18%** of responses to generic creative-writing
 prompts on `venice-uncensored`. PASP converts this to 0%. Second,
-anchor retention across 14 frontier LLMs (Claude Opus 4.7 & Sonnet
-4.6, GPT-5.4 & GPT-4o, Gemini 3 Pro & Flash, Grok 4.0 & 4.1, Llama
-3.3 70B, DeepSeek V3.2, Qwen 235B instruct & thinking, GLM 4.7) — the
-fraction of LLM-generated entity mentions that preserve the wrapper
-— is `[X]%` with a brief system-prompt hint and `[Y]%` without.
-Failure mode is safe: when the LLM strips the wrapper, the
-deanonymizer declines to reverse (the user sees the fake name, not a
-mis-attributed real one). We additionally show a utility ablation
-where PASP wrapping produces no statistically meaningful degradation
-in LLM response length or entity engagement compared to unwrapped
-prompts (`[Z]` deltas).
+anchor retention across 13 frontier LLMs (Claude Opus 4.7 & Sonnet
+4.6; GPT-5.4, GPT-5.4-mini, & GPT-4o; Gemini 3 Pro & Flash; Grok 4.20
+& 4.1-fast; Llama 3.3 70B; Qwen 235B instruct & thinking; GLM 4.7) —
+the fraction of LLM-generated entity mentions that preserve the
+wrapper — has **median 100% and mean 96.4% with a brief
+system-prompt hint** (8 of 13 models hit exactly 100%); passive
+retention (no hint) is **median 11.1%**. Failure mode is safe: when
+the LLM strips the wrapper, the deanonymizer declines to reverse (the
+user sees the fake name, not a mis-attributed real one). A utility
+ablation across 6 models × 5 tasks × 450 calls shows that PASP
+wrapping produces **no meaningful degradation** in LLM response length
+or entity engagement (A-vs-C deltas: ≤ 6 words, ≤ 0.32 mentions,
+confusion rate essentially unchanged).
 
 The implementation is open source (Apache 2.0, ~2.5K lines of Python,
 80 tests including 500+ Hypothesis property cases) and released as
@@ -76,12 +78,13 @@ repo using a Venice AI API key.
 | "PASP forgery bound ≤ \|A\|^{-m} + negl(λ)" | docs/CORRECTNESS.md §2, Theorem 2.1 (reduction) |
 | "Streaming output = batch output for any chunking" | docs/CORRECTNESS.md §1, Theorem 1.1 + 500+ Hypothesis cases |
 | "Attack fires 18%" | benchmarks/attack_frequency_firstname.py, 100 prompts × 5 seeds |
-| "Retention [X]% across 14 LLMs" | benchmarks/retention_frontier.py, 700 calls (fill in when run completes) |
-| "Utility neutral" | benchmarks/utility.py, 450 calls across 6 models (fill in when run completes) |
+| "Retention median 100% / mean 96.4% across 13 LLMs" | benchmarks/retention_frontier.py, 650 calls, 0 errors |
+| "Utility neutral" | benchmarks/utility.py, 450 calls across 6 models, Δwords ≤ 6, Δmentions ≤ 0.32 |
 
 ## TODO before submission
 
-- [ ] Finalize the [X], [Y], [Z] values once benchmarks land.
-- [ ] Add one more provider (pure OpenAI or pure Anthropic, not through Venice proxy) to defend against "Venice-specific quirk" reviewer concerns.
+- [x] Finalize retention numbers (see docs/BENCHMARKS.md §4).
+- [ ] Add one more provider **outside Venice's proxy** (call OpenAI / Anthropic / Google directly) to defend against "Venice-specific quirk" reviewer concerns.
 - [ ] Utility ablation against an MT-Bench-style benchmark with LLM-as-judge for stronger quality signal (vs. the heuristic metrics we use currently).
 - [ ] Formalize the streaming-equivalence proof in Lean / Coq for a camera-ready version (stretch goal).
+- [ ] Investigate Llama 3.3 70B's 74.6% retention — is it correctable with a stronger system-prompt formulation, or a model limitation?
