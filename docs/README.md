@@ -5,16 +5,18 @@ repository [README](../README.md) has what you need.
 
 ## Map
 
-- [CORRECTNESS.md](CORRECTNESS.md) — the two invariants and their
-  proofs. §1 is the streaming-equivalence theorem for the
-  deanonymizer; §2 is the anchor-unforgeability reduction for PASP.
+- [CORRECTNESS.md](CORRECTNESS.md) — the two invariants with proper
+  proofs. §1 is the streaming-equivalence theorem (with three lemmas);
+  §2 is the anchor-unforgeability reduction for PASP.
 - [THREAT_MODEL.md](THREAT_MODEL.md) — actors (user, application, LLM
   provider, LLM output, operator), attacks A1–A7, per-attack
   mitigations and residuals. Read this before deploying.
-- [BENCHMARKS.md](BENCHMARKS.md) — latency (§1), false-attribution
-  attack-fire rates (§2), structured-task retention (§3), free-form
-  retention across 7 Venice LLMs (§4), combined "why PASP matters"
-  table (§5).
+- [BENCHMARKS.md](BENCHMARKS.md) — latency, attack-fire rates,
+  structured- and free-form-task retention, 14-model frontier matrix,
+  utility ablation.
+- [RELATED_WORK.md](RELATED_WORK.md) — where veilstream sits among
+  Presidio / LLM Guard / LiteLLM / LangChain Reversible, and the
+  academic anchors (Aho-Corasick, LLM watermarking, FPE, DP prompts).
 
 ## Reading order
 
