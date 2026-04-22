@@ -5,12 +5,16 @@ build-backend = "hatchling.build"
 [project]
 name = "veilstream"
 version = "0.1.0"
-description = "Streaming PII proxy for LLM chat, built on OpenAI's privacy-filter."
+description = "Streaming PII proxy for LLM chat, with provenance-anchored reversal (PASP)."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
 authors = [{ name = "veilstream contributors" }]
-keywords = ["pii", "privacy", "llm", "streaming", "anonymization", "chat"]
+keywords = [
+    "pii", "privacy", "llm", "chat", "streaming",
+    "anonymization", "pseudonymization", "gateway",
+    "provenance", "hmac", "security",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: Apache Software License",
@@ -19,7 +23,12 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Security",
+    "Topic :: Security :: Cryptography",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Typing :: Typed",
 ]
 dependencies = [
     "transformers>=4.40",
@@ -38,8 +47,11 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/veilstream/veilstream"
-Issues = "https://github.com/veilstream/veilstream/issues"
+Homepage = "https://github.com/nikshepsvn/veilstream"
+Repository = "https://github.com/nikshepsvn/veilstream"
+Issues = "https://github.com/nikshepsvn/veilstream/issues"
+Changelog = "https://github.com/nikshepsvn/veilstream/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/nikshepsvn/veilstream/tree/main/docs"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/veilstream"]

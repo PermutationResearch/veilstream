@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: "If you use veilstream or PASP in academic work, please cite:"
+title: "veilstream: Provenance-Anchored Streaming Pseudonymization for LLM Chat"
+type: software
+version: "0.1.0"
+date-released: "2026-04-22"
+authors:
+  - family-names: "veilstream contributors"
+license: Apache-2.0
+repository-code: "https://github.com/nikshepsvn/veilstream"
+abstract: >
+  veilstream is an Apache-2.0 Python library implementing streaming
+  pseudonymization for LLM chat gateways. It introduces PASP
+  (Provenance-Anchored Streaming Pseudonymization), a wire-format
+  extension that wraps each reversible pseudonym with an HMAC-derived
+  anchor. The deanonymizer only reverses fully-anchored matches,
+  structurally preventing the false-attribution attack present in prior
+  streaming-PII libraries (Presidio, LLM Guard, LiteLLM, LangChain).
+  Empirical evaluation across 14 frontier LLMs (Claude, GPT-5.4, Gemini,
+  Grok, Llama, DeepSeek, Qwen, GLM) shows exact-wrapper retention in the
+  60–100% band with a brief system-prompt hint, and a measured 18%
+  false-attribution rate in vulnerable configurations under legacy
+  (non-anchored) reversal — converted to 0% by PASP.
+keywords:
+  - pii
+  - privacy
+  - streaming
+  - llm
+  - pseudonymization
+  - hmac
+  - provenance
