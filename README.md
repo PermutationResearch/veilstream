@@ -2,7 +2,7 @@
 
 [![python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
-[![tests](https://img.shields.io/badge/tests-80%20passing-brightgreen)](tests/)
+[![tests](https://img.shields.io/badge/tests-85%20passing-brightgreen)](tests/)
 [![status](https://img.shields.io/badge/status-alpha-orange)](#)
 
 **Streaming PII proxy for LLM chat — with cryptographically-anchored reversal.**
@@ -51,8 +51,8 @@ library silently suffers from.
 | False-attribution attack rate — legacy reverser, first-name Faker vault, 6 LLMs | **2–32%** of responses (median 12%) |
 | False-attribution attack rate — **PASP** | **0%** (cryptographically blocked) |
 | PASP anchor retention — 13 frontier LLMs with system-prompt hint | **median 100%, mean 96.4%** (8 of 13 at exactly 100%) |
-| PASP utility cost vs unwrapped baseline (word count, engagement) | within generation noise (see §5) |
-| Core tests | **80 passing** (incl. 500+ Hypothesis property cases) |
+| PASP utility cost vs unwrapped baseline (word count, engagement) | within generation noise — LLM-as-judge C-win 46% (neutrality band) |
+| Core tests | **85 passing** (incl. 500+ Hypothesis property cases) |
 
 Full numbers in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
@@ -126,8 +126,9 @@ HMAC-PRF assumption. See [`docs/CORRECTNESS.md`](docs/CORRECTNESS.md) §2.
 **When the LLM strips the wrapper** (paraphrases, quotes without the
 markers) the deanonymizer declines to reverse — the user sees the fake
 name. This is a soft UX degradation, not a privacy leak. Adding
-`proxy.system_prompt_hint()` to your system message brings retention to
-the 60–100% band across every frontier LLM we tested.
+`proxy.system_prompt_hint()` to your system message brings retention
+to **median 100% / mean 96.4%** across the 13 frontier LLMs we tested
+(8 at exactly 100%; the Llama 3.3 70B outlier sits at 74.6%).
 
 ---
 
@@ -228,6 +229,8 @@ Each one wires up the full pipeline in ~40 lines. See
 - [`docs/CORRECTNESS.md`](docs/CORRECTNESS.md) — streaming-equivalence proof + HMAC-unforgeability reduction.
 - [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) — actors, attacks A1–A7, residuals.
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — reproducible latency + retention + attack-fire numbers.
+- [`docs/RELATED_WORK.md`](docs/RELATED_WORK.md) — positioning vs Presidio / LLM Guard / LiteLLM / LangChain + academic anchors.
+- [`docs/ABSTRACT.md`](docs/ABSTRACT.md) — working paper abstract.
 - [`CHANGELOG.md`](CHANGELOG.md) — version history.
 - [`CITATION.cff`](CITATION.cff) — for academic use.
 
@@ -238,14 +241,17 @@ Each one wires up the full pipeline in ~40 lines. See
 Scripts live in [`benchmarks/`](benchmarks/) — each reproducible with
 nothing but a Venice API key:
 
-- `retention.py` — wrapper / anchor-length matrix.
-- `retention_hard.py` — free-form-task retention on one LLM.
-- `retention_multi_model.py` — 7 Venice models in parallel.
+- `retention.py` — wrapper / anchor-length matrix (270 calls).
+- `retention_hard.py` — free-form-task retention on one LLM (50 calls).
+- `retention_multi_model.py` — 7 Venice models in parallel (350 calls).
 - `retention_frontier.py` — **13 frontier LLMs** (Claude Opus 4.7 &
   Sonnet 4.6, GPT-5.4 / 5.4-mini / 4o, Gemini 3 Pro & Flash, Grok 4.20
   & 4.1-fast, Llama 3.3 70B, Qwen 235B instruct & thinking, GLM 4.7).
-- `attack_frequency.py` — false-attribution fires, full-name vault.
-- `attack_frequency_firstname.py` — same, first-name vault.
+- `attack_frequency.py` / `attack_frequency_firstname.py` — attack-fire
+  rate on one LLM (full-name / first-name vaults).
+- `attack_frequency_multi.py` — attack-fire across 6 LLMs (600 calls).
+- `utility.py` — A/B/C word-count / engagement / confusion heuristics (450 calls).
+- `utility_judge.py` — pairwise LLM-as-judge utility comparison (450 calls).
 
 Full results: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
@@ -259,7 +265,7 @@ pip install veilstream
 pip install -e ".[dev]"    # for development
 
 # Run unit tests
-pytest                                                  # 80 passing
+pytest                                                  # 85 passing
 
 # Run live integration (downloads ~3 GB model)
 OPF_RUN_INTEGRATION=1 pytest tests/test_integration.py
