@@ -16,11 +16,14 @@ abstract: >
   anchor. The deanonymizer only reverses fully-anchored matches,
   structurally preventing the false-attribution attack present in prior
   streaming-PII libraries (Presidio, LLM Guard, LiteLLM, LangChain).
-  Empirical evaluation across 14 frontier LLMs (Claude, GPT-5.4, Gemini,
-  Grok, Llama, DeepSeek, Qwen, GLM) shows exact-wrapper retention in the
-  60–100% band with a brief system-prompt hint, and a measured 18%
-  false-attribution rate in vulnerable configurations under legacy
-  (non-anchored) reversal — converted to 0% by PASP.
+  Empirical evaluation across 13 frontier LLMs (Claude Opus 4.7 & Sonnet
+  4.6, GPT-5.4 / 5.4-mini / 4o, Gemini 3 Pro & Flash, Grok 4.20 &
+  4.1-fast, Llama 3.3 70B, Qwen 235B instruct & thinking, GLM 4.7)
+  shows exact-wrapper retention with median 100% and mean 96.4% under
+  the veilstream system-prompt hint, and a measured 2–32%
+  false-attribution rate (median 12%, 16× across LLMs) in vulnerable
+  deployments under legacy (non-anchored) reversal — converted to 0%
+  by PASP.
 keywords:
   - pii
   - privacy

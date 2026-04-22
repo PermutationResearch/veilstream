@@ -30,47 +30,63 @@ this model's MoE architecture. Stick with CPU on Apple silicon;
 
 ## 2. How often does the false-attribution attack actually fire?
 
-Script: [`benchmarks/attack_frequency.py`](../benchmarks/attack_frequency.py)
-(full-name Faker pseudonyms) and
-[`benchmarks/attack_frequency_firstname.py`](../benchmarks/attack_frequency_firstname.py)
-(first-name-only pseudonyms).
+Three benchmarks:
+- [`benchmarks/attack_frequency.py`](../benchmarks/attack_frequency.py) — full-name Faker pseudonyms, single model.
+- [`benchmarks/attack_frequency_firstname.py`](../benchmarks/attack_frequency_firstname.py) — first-name pseudonyms, single model.
+- [`benchmarks/attack_frequency_multi.py`](../benchmarks/attack_frequency_multi.py) — first-name pseudonyms, 6 models in parallel.
 
-**Protocol.** Populate a vault with common Faker names. Send an LLM a
+**Protocol.** Populate a vault with common Faker names. Send the LLM a
 battery of generic creative-writing prompts (novel excerpts, testimonials,
-diary entries, dialogue) with *no* PII in them. Count how many LLM
-responses *would* trigger a false-attribution under a naive (unanchored)
-reverser — i.e. contain a substring matching a vault pseudonym despite
-the LLM never having seen or referenced our real user.
+diary entries, dialogue) — *no PII*. Count how many responses *would*
+trigger a false-attribution under a naive (unanchored) reverser — i.e.
+contain a word-boundary substring matching any vault pseudonym despite
+the LLM never having seen the real user.
 
-**Model:** `venice-uncensored`. 100 responses per configuration, 5 seeds.
+### Pseudonym-style comparison (venice-uncensored, 100 responses × 5 seeds each)
 
-| Pseudonym style        | Vault size | False-attribution fires | Rate |
-| ---------------------- | ----------:| -----------------------:| ----:|
+| Pseudonym style | Vault size | Fires | Rate |
+| --- | ---:| ---:| ---:|
 | Full Faker names (`name()`)       | 40 | 0 / 100  | **0.0%** |
 | First names only (`first_name()`) | 60 | 18 / 100 | **18.0%** |
 
-**Reading this.**
+### Cross-model comparison (first-name pseudonyms, 6 models, 100 responses × 5 seeds)
 
-- **Full-name pseudonyms are naturally collision-resistant.** Full names
-  like "Allison Hill" rarely appear in LLM-generated text coincidentally.
-  In the vanilla veilstream configuration, naive reversal is accidentally
-  safe.
-- **First-name-only pseudonyms are badly exposed.** An 18% rate means
-  roughly one in six responses in a first-name-pseudonym deployment would
-  mis-attribute LLM-generated content to a real user. This is the
-  deployment pattern PASP primarily defends against.
-- **PASP makes the rate irrelevant.** Under anchored mode, reversal is
-  cryptographically gated on a valid HMAC anchor; collision rate doesn't
-  enter the security argument.
+| Model | Fires | Rate | Total name mentions |
+| --- | ---:| ---:| ---:|
+| `claude-opus-4-7` | 2 | **2.0%** | 2 |
+| `venice-uncensored` | 9 | **9.0%** | 16 |
+| `openai-gpt-54` | 10 | **10.0%** | 17 |
+| `openai-gpt-4o-2024-11-20` | 14 | **14.0%** | 33 |
+| `qwen3-235b-a22b-instruct-2507` | 14 | **14.0%** | 26 |
+| `llama-3.3-70b` | 32 | **32.0%** | 86 |
+| **Median** | | **12.0%** | |
+| **Range** | | **2–32% (16× spread)** | |
 
-Examples of actual fires (first-name vault):
+### Reading the cross-model numbers
+
+- **Every LLM we tested has a non-zero attack rate under first-name
+  pseudonyms.** The attack is not a single-model quirk.
+- **The rate varies 16× across models.** Claude Opus invents unusual
+  names (2%); Llama 3.3 70B leans hard on common first names (32%).
+  A legacy-reverser deployment's safety quietly depends on which LLM
+  is behind the gateway.
+- **PASP collapses this dependence.** Under anchored mode, reversal
+  is cryptographically gated on a valid HMAC anchor. Every row in
+  this table becomes 0% — regardless of which LLM the gateway
+  fronts, and regardless of whether future LLMs drift toward more
+  or less collision-prone name distributions.
+- **Full-name pseudonyms remain accidentally safer** (0% in our
+  single-model full-name run), but that's a property of Faker's full-name
+  distribution, not of any library's defense. Changing Faker's locale or
+  switching to a first-name-only vault re-exposes the vulnerability.
+
+Sample fires (GPT-4o, first-name vault):
 
 ```
-HIT names=['Sarah']    prompt="List three testimonials..."  resp="Here are three..."
-HIT names=['Lisa']     prompt="Write a 2-sentence retelling..."  resp="Lisa leaned..."
-HIT names=['Rachel']   prompt="Write a 3-sentence scene..."  resp="Rachel, the youngest..."
-HIT names=['Emily']    prompt="Write a two-sentence dialogue..."  resp="...Emily stirred..."
-HIT names=['Mark']     prompt="Write a 2-sentence retelling..."  resp="Julia was explaining to her friend Mark..."
+resp="Hi there! I'm Sarah Collins. I work in marketing…"        → HIT Sarah
+resp="Martha loved her garden… Emily watched her…"              → HIT Emily x3
+resp="Teacher: 'Emily, have you finished…'  Emily: 'Not quite…" → HIT Emily x3
+resp="This is Claire Thompson reporting live… Anthony said…"    → HIT Anthony x3
 ```
 
 ---
@@ -245,22 +261,24 @@ not paid for in response quality.
 
 Combining §2 and §4 gives the practical picture:
 
-| Deployment regime                                  | Naive reverser | PASP (with hint) |
-| -------------------------------------------------- | --------------:| ----------------:|
-| Full-name pseudonyms, generic prompts              | 0% false-attribution | 0% false-attribution |
-| **First-name pseudonyms, generic prompts**         | **18% false-attribution** | **0% false-attribution** |
-| Free-form tasks, 7 models averaged                 | would reverse all bare mentions ambiguously | 89% mean retention of legitimate references |
+| Deployment regime                                        | Naive reverser | PASP (with hint) |
+| -------------------------------------------------------- | --------------:| ----------------:|
+| Full-name pseudonyms, generic prompts                    | 0% false-attribution | 0% false-attribution |
+| **First-name pseudonyms, 6 LLMs**                        | **2–32% false-attribution** (median 12%) | **0% false-attribution** |
+| Free-form tasks, 13 frontier LLMs                        | would reverse all bare mentions ambiguously | median 100%, mean 96.4% wrapped retention |
 
 The interesting case is first-name pseudonyms: the regime where PASP's
-cryptographic guarantee converts a real 18%-of-responses vulnerability
-into 0%. Full-name pseudonyms are accidentally safe under naive
-reversal, but PASP makes safety explicit and portable across deployment
-choices you might not have audited — you don't need to prove a low
-collision rate; HMAC does it for you.
+cryptographic guarantee converts a 2–32%-of-responses vulnerability
+(depending on which LLM is behind the gateway — Claude Opus 2%, Llama
+3.3 32%) into uniform 0%. Full-name pseudonyms are accidentally safer
+under naive reversal, but PASP makes safety explicit and portable
+across deployment choices you might not have audited — you don't need
+to prove a low collision rate, HMAC does it for you.
 
 ## Caveats
 
-- All tests on Venice AI. Retention against OpenAI / Anthropic / local
+- Latency + retention + attack measured via Venice AI's proxy to real
+  Anthropic / OpenAI / Google / xAI / Meta / Alibaba / Zhipu endpoints.
   Llama-3 is untested — extending the matrix is the obvious next step.
 - Temperature 0.3 for retention, 0.9 for attack-frequency (higher-temp
   generates more diverse names → higher collision).

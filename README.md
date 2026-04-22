@@ -48,7 +48,7 @@ library silently suffers from.
 |---|---|
 | Streaming-reversal overhead | **<0.1 ms** per chunk |
 | Detector latency (medium prompt, CPU) | **150 ms** median |
-| False-attribution attack rate — legacy reverser, first-name Faker vault | **18%** of responses |
+| False-attribution attack rate — legacy reverser, first-name Faker vault, 6 LLMs | **2–32%** of responses (median 12%) |
 | False-attribution attack rate — **PASP** | **0%** (cryptographically blocked) |
 | PASP anchor retention — 13 frontier LLMs with system-prompt hint | **median 100%, mean 96.4%** (8 of 13 at exactly 100%) |
 | PASP utility cost vs unwrapped baseline (word count, engagement) | within generation noise (see §5) |
@@ -107,10 +107,13 @@ If the LLM generates a name coincidentally matching one of your pseudonyms —
 substitutes the real value in, mis-attributing generic LLM text to your
 real user. That's a privacy failure inserted by the gateway.
 
-We measured this empirically: **in a first-name-pseudonym deployment,
-the attack fires in 18% of responses to generic creative-writing prompts.**
-Full-name pseudonyms are accidentally safer (0% fires), but nothing in
-the library guarantees that.
+We measured this empirically across **6 LLMs** with first-name-pseudonym
+vaults: the attack fires in **2–32% of responses** to generic
+creative-writing prompts — median **12%**, with Llama 3.3 70B as the
+worst case and Claude Opus 4.7 as the best. Full-name pseudonyms are
+accidentally safer (0% on venice-uncensored), but nothing in the library
+guarantees that — switching Faker's locale or your chosen LLM can
+re-expose the vulnerability.
 
 **PASP fixes it cryptographically.** Each reversible pseudonym goes out
 as `⟦{anchor}:{pseudonym}⟧` where `anchor = HMAC-SHA256(session_key,
@@ -238,8 +241,9 @@ nothing but a Venice API key:
 - `retention.py` — wrapper / anchor-length matrix.
 - `retention_hard.py` — free-form-task retention on one LLM.
 - `retention_multi_model.py` — 7 Venice models in parallel.
-- `retention_frontier.py` — **14 frontier LLMs** (Claude, GPT-5.4,
-  Gemini, Grok, Llama, DeepSeek, Qwen, GLM).
+- `retention_frontier.py` — **13 frontier LLMs** (Claude Opus 4.7 &
+  Sonnet 4.6, GPT-5.4 / 5.4-mini / 4o, Gemini 3 Pro & Flash, Grok 4.20
+  & 4.1-fast, Llama 3.3 70B, Qwen 235B instruct & thinking, GLM 4.7).
 - `attack_frequency.py` — false-attribution fires, full-name vault.
 - `attack_frequency_firstname.py` — same, first-name vault.
 

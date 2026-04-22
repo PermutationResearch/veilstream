@@ -298,8 +298,8 @@ is configurable) drops this to `< 4 × 10⁻⁷`.
   the deanonymizer declines to reverse those references — the user sees
   the fake name. This is a soft UX failure, not a security failure.
   Empirical retention numbers are in
-  [`BENCHMARKS.md`](BENCHMARKS.md) §4 (60–100% across 14 frontier models
-  with the system-prompt hint).
+  [`BENCHMARKS.md`](BENCHMARKS.md) §4 (median 100% / mean 96% across
+  13 frontier LLMs with the system-prompt hint; 8 of 13 at exactly 100%).
 
 ---
 

@@ -39,8 +39,11 @@ chunking) is unchanged.
 
 Empirically, we measure two things. First, in a first-name-pseudonym
 deployment under a naive (legacy) reverser, the false-attribution
-attack fires in **18%** of responses to generic creative-writing
-prompts on `venice-uncensored`. PASP converts this to 0%. Second,
+attack fires in **2–32% of responses (median 12%)** to generic
+creative-writing prompts, varying 16× across 6 LLMs tested
+(Claude Opus 2%, venice-uncensored 9%, GPT-5.4 10%, GPT-4o 14%,
+Qwen-235B-instruct 14%, Llama 3.3 70B 32%). PASP converts every
+row to 0%. Second,
 anchor retention across 13 frontier LLMs (Claude Opus 4.7 & Sonnet
 4.6; GPT-5.4, GPT-5.4-mini, & GPT-4o; Gemini 3 Pro & Flash; Grok 4.20
 & 4.1-fast; Llama 3.3 70B; Qwen 235B instruct & thinking; GLM 4.7) —
@@ -77,7 +80,7 @@ repo using a Venice AI API key.
 | "Every existing library has the false-attribution flaw" | docs/RELATED_WORK.md table; source-code review of each |
 | "PASP forgery bound ≤ \|A\|^{-m} + negl(λ)" | docs/CORRECTNESS.md §2, Theorem 2.1 (reduction) |
 | "Streaming output = batch output for any chunking" | docs/CORRECTNESS.md §1, Theorem 1.1 + 500+ Hypothesis cases |
-| "Attack fires 18%" | benchmarks/attack_frequency_firstname.py, 100 prompts × 5 seeds |
+| "Attack fires 2–32% (median 12%) across 6 LLMs" | benchmarks/attack_frequency_firstname.py + benchmarks/attack_frequency_multi.py, 100 prompts × 5 seeds × 6 models = 3000 calls |
 | "Retention median 100% / mean 96.4% across 13 LLMs" | benchmarks/retention_frontier.py, 650 calls, 0 errors |
 | "Utility neutral" | benchmarks/utility.py, 450 calls across 6 models, Δwords ≤ 6, Δmentions ≤ 0.32 |
 
