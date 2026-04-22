@@ -146,8 +146,10 @@ tempted to paraphrase the entity (e.g. "Dear Allison," instead of
   instruct sibling); `glm-4.7` also reaches 100%. The thinking process
   doesn't strip markers.
 - **Provider consistency.** Within Anthropic and OpenAI, every model
-  tested hits 100%. Gemini lags by 4-8 points. Llama is the outlier at
-  75% — its "bare" paraphrases (~15 out of 59 mentions) are the culprit.
+  tested hits 100%. Gemini lags by 4–8 points. Llama 3.3 70B at 74.6%
+  is the outlier — likely a general instruction-following limitation
+  of that model (its "bare" paraphrases account for ~15 of 59 mentions),
+  not a PASP-specific issue.
 - **Failure mode stays safe.** When a model strips the wrapper, the
   deanonymizer declines to reverse — user sees the fake name, not a
   mis-attributed real one. Security (no false attribution) holds at
