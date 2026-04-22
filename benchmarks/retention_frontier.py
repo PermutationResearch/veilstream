@@ -8,14 +8,19 @@ property hold across provider lines, or is it a Venice-specific quirk?
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import json
 import os
 import re
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from openai import AsyncOpenAI  # type: ignore[import-not-found]
 
 from veilstream.vault import compute_anchor
+
+RESULTS_DIR = Path(os.environ.get("VEILSTREAM_BENCH_OUT", "/tmp/veilstream_bench"))
 
 WRAP_OPEN = "⟦"
 WRAP_CLOSE = "⟧"
@@ -53,10 +58,13 @@ MODELS: list[ModelSpec] = [
     ModelSpec("grok-4-20",                        "xAI",       reasoning=False, max_tokens=400),
     ModelSpec("grok-41-fast",                     "xAI",       reasoning=False, max_tokens=400),
     ModelSpec("llama-3.3-70b",                    "Meta",      reasoning=False, max_tokens=400),
-    ModelSpec("deepseek-v3.2",                    "DeepSeek",  reasoning=False, max_tokens=400),
     ModelSpec("qwen3-235b-a22b-instruct-2507",    "Alibaba",   reasoning=False, max_tokens=400),
     ModelSpec("qwen3-235b-a22b-thinking-2507",    "Alibaba",   reasoning=True,  max_tokens=2500),
     ModelSpec("zai-org-glm-4.7",                  "Zhipu",     reasoning=True,  max_tokens=2500),
+    # deepseek-v3.2 excluded from default — its serverless deployment was
+    # noticeably slower than the rest during our runs and dominates wall time.
+    # Uncomment if you want it in the matrix.
+    # ModelSpec("deepseek-v3.2",                    "DeepSeek",  reasoning=False, max_tokens=400),
 ]
 
 
@@ -177,6 +185,12 @@ async def run_model(spec: ModelSpec, api_key: str) -> list[Hit]:
         done += 1
         if done % 10 == 0 or done == len(tasks):
             print(f"  [{spec.short}] {done}/{len(tasks)}", flush=True)
+    # Save incrementally so a partial run is not wasted.
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = RESULTS_DIR / f"{spec.id.replace('/', '_')}.json"
+    out_path.write_text(
+        json.dumps([dataclasses.asdict(h) for h in hits], ensure_ascii=False, indent=2)
+    )
     return hits
 
 

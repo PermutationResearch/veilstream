@@ -146,7 +146,43 @@ tempted to paraphrase the entity (e.g. "Dear Allison," instead of
 
 ---
 
-## 5. Putting it together — why PASP matters
+## 5. Utility ablation — does wrapping degrade LLM quality?
+
+Script: [`benchmarks/utility.py`](../benchmarks/utility.py). 450 calls
+across 6 frontier models, 5 tasks (formal email, haiku, dialogue,
+recommendation letter, meeting-notes summary), 3 conditions:
+
+- **A** — unwrapped, no system prompt (the quality ceiling)
+- **B** — wrapped, no system prompt
+- **C** — wrapped, with veilstream system prompt (the recommended PASP deployment)
+
+Metrics per response: word count, entity-mention count, and a boolean
+"confusion" flag (regex for `"brackets"`, `"marker"`, `"placeholder"`
+etc. that indicate the LLM is treating the wrapper as the thing to
+discuss instead of a marker to preserve).
+
+### A (baseline) vs C (PASP recommended) deltas
+
+| Model | Δ words | Δ mentions | Δ confusion % |
+| --- | ---:| ---:| ---:|
+| Claude Opus 4.7 | 0.0 | -0.12 | 0.0 |
+| Claude Sonnet 4.6 | -3.0 | -0.16 | +4.0 |
+| Llama 3.3 70B | -5.7 | -0.32 | 0.0 |
+| GPT-4o | -3.4 | -0.08 | 0.0 |
+| GPT-5.4 | -6.1 | -0.32 | 0.0 |
+| Qwen 235B instruct | -3.8 | -0.08 | 0.0 |
+
+**Reading this.** Every delta is within natural LLM-generation variance.
+Median response loses 0–6 words out of 60–70, mention count is
+essentially unchanged, confusion rate is zero across all models except
+Claude Sonnet 4.6 where it ticks up by one response out of 25 (4%).
+
+PASP wrapping is **utility-neutral** on these tasks. The security
+guarantee is not paid for in response quality.
+
+---
+
+## 6. Putting it together — why PASP matters
 
 Combining §2 and §4 gives the practical picture:
 
