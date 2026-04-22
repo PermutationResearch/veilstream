@@ -259,6 +259,97 @@ def test_secret_category_not_wrapped_in_anchored_mode() -> None:
     assert f"{PASP_OPEN}" not in safe
 
 
+# ---- robustness fixes (code-review-driven) ----
+
+
+def test_clear_preserves_session_key_by_default() -> None:
+    """``clear()`` must not rotate the session key silently — doing so would
+    invalidate any wrapped tokens the gateway has already emitted and leave
+    in-flight LLM responses unreversible."""
+    det = _FakeDetector(plan=[("private_person", "Jordan")])
+    s = _anchored_session(det, {"Jordan": "Alice"})
+    s.pseudonymize("Hi Jordan")
+    k_before = s._vault.session_key  # noqa: SLF001
+    s.clear()
+    k_after = s._vault.session_key  # noqa: SLF001
+    assert k_before == k_after
+
+
+def test_vault_clear_rotate_key_opt_in() -> None:
+    v = VaultState("s1")
+    k1 = v.session_key
+    v.clear()
+    assert v.session_key == k1  # preserved by default
+    v.clear(rotate_key=True)
+    assert v.session_key != k1  # rotated on explicit request
+
+
+def test_cached_irreversible_entry_stays_unanchored_on_reuse() -> None:
+    """If an irreversible entry is cached in the vault, a later lookup via
+    ``_pseudonym_for`` must render it WITHOUT a wrapper — even in anchored
+    mode — preserving the "secrets never round-trip" guarantee.
+    Regression test for the former hardcoded ``reversible=True`` on cache
+    hits."""
+    from veilstream.vault import VaultEntry
+
+    det = _FakeDetector(plan=[("secret", "sk_live")])
+
+    class _IrrOp:
+        reversible = False
+
+        def apply(self, real: str, label: str, vault: VaultState) -> str:  # noqa: ARG002
+            return "[REDACTED_SECRET]"
+
+    policy = Policy(operators={}, default_operator=_IrrOp())
+    s = Session(
+        session_id="irr",
+        detector=det,
+        policy=policy,
+        store=InMemoryStore(),
+        anchored=True,
+    )
+    # Pre-populate vault as if a prior turn had redacted the secret already.
+    from veilstream.vault import normalize_key
+
+    s._vault.real_to_entry[normalize_key("secret", "sk_live")] = VaultEntry(  # noqa: SLF001
+        label="secret",
+        real="sk_live",
+        pseudonym="[REDACTED_SECRET]",
+        reversible=False,
+    )
+    safe = s.pseudonymize("The key is sk_live.")
+    assert "[REDACTED_SECRET]" in safe
+    # Even though anchored=True, the redaction must not be wrapped.
+    assert PASP_OPEN not in safe
+
+
+@pytest.mark.asyncio
+async def test_deanonymize_stream_records_turn_even_if_stream_errors() -> None:
+    """If the LLM's async generator raises mid-stream, we still commit the
+    assistant turn (with whatever was received) and clear pending_user —
+    otherwise the next turn's history order gets corrupted."""
+    det = _FakeDetector(plan=[("private_person", "Jordan")])
+    s = _anchored_session(det, {"Jordan": "Alice"})
+    s.pseudonymize("Hi Jordan")
+
+    class _Boom(Exception):
+        pass
+
+    async def flaky() -> AsyncIterator[str]:
+        yield "partial output "
+        raise _Boom("upstream died")
+
+    with pytest.raises(_Boom):
+        async for _ in s.deanonymize_stream(flaky()):
+            pass
+    # Assistant turn must have been committed despite the exception.
+    hist = s.pseudonymized_history
+    assert len(hist) == 2
+    assert hist[0]["role"] == "user"
+    assert hist[1]["role"] == "assistant"
+    assert "partial output" in hist[1]["content"]
+
+
 # ---- streaming PASP ----
 
 

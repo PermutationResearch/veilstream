@@ -15,7 +15,6 @@ import random
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
 
 from ..vault import VaultState
 
@@ -95,8 +94,19 @@ class DateShiftOperator:
         existing = vault.operator_state.get("__date_shift__")
         if isinstance(existing, int):
             return existing
-        seed_material: Any = self.rng_seed if self.rng_seed is not None else vault.session_id
-        rng = random.Random(seed_material)
+        # Prefer the vault's 256-bit secret ``session_key`` over the
+        # caller-supplied ``session_id`` (which may be sequential or
+        # timestamp-derived and therefore enumerable by an observer).
+        # ``rng_seed`` is honored if explicitly set, for reproducibility
+        # in tests.
+        if self.rng_seed is not None:
+            rng = random.Random(self.rng_seed)
+        else:
+            import hashlib
+            import hmac as _hmac
+
+            digest = _hmac.new(vault.session_key, b"date_shift_v1", hashlib.sha256).digest()
+            rng = random.Random(int.from_bytes(digest[:8], "big"))
         delta = rng.randint(-self.max_shift_days, self.max_shift_days)
         # Avoid the pathological zero-shift case that would leak dates.
         if delta == 0:

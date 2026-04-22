@@ -96,6 +96,11 @@ class VaultState:
         entry = self.real_to_entry.get(normalize_key(label, real))
         return entry.pseudonym if entry is not None else None
 
+    def get_entry(self, label: str, real: str) -> VaultEntry | None:
+        """Full entry including the ``reversible`` flag. Prefer this over
+        :meth:`get_pseudonym` when deciding whether to wrap the result."""
+        return self.real_to_entry.get(normalize_key(label, real))
+
     def remember(self, label: str, real: str, pseudonym: str, reversible: bool) -> None:
         key = normalize_key(label, real)
         entry = VaultEntry(label=label, real=real, pseudonym=pseudonym, reversible=reversible)
@@ -135,11 +140,20 @@ class VaultState:
             for key, entry in self.real_to_entry.items()
         }
 
-    def clear(self) -> None:
+    def clear(self, *, rotate_key: bool = False) -> None:
+        """Reset vault state for this session.
+
+        By default the ``session_key`` is preserved so any in-flight
+        PASP wrappers the gateway has already emitted remain reversible
+        on the return path. Pass ``rotate_key=True`` only when you
+        explicitly want to invalidate every outstanding anchor (e.g.,
+        the session has ended and its key should be destroyed).
+        """
         self.real_to_entry.clear()
         self.pseudo_to_real.clear()
         self.operator_state.clear()
-        self.session_key = secrets.token_bytes(32)
+        if rotate_key:
+            self.session_key = secrets.token_bytes(32)
 
 
 __all__ = [

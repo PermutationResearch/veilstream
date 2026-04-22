@@ -4,6 +4,46 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- `VaultState.clear()` no longer silently rotates the session key. An
+  in-progress PASP session that called `clear()` would previously
+  invalidate every outstanding anchor, silently breaking reversal of
+  any LLM output still in flight. Rotation is now opt-in via
+  `clear(rotate_key=True)`.
+- `Policy.default()` now calls `faker.seed_instance()` instead of
+  `Faker.seed()`, which had class-global effect and could race with any
+  other `Policy` instance in the process.
+- `Session._pseudonym_for` now honors the stored `reversible` flag when
+  reading from the vault cache, instead of hardcoding `reversible=True`.
+  Prevents a latent hazard where a cached irreversible entry could be
+  wrapped (and thus syntactically reversible) on a later turn.
+- `Session.deanonymize_stream` now commits the assistant turn on
+  early termination (exception from the upstream LLM generator), via
+  `try/finally`. Prior behavior left `_pending_user` dangling and
+  corrupted history ordering on the next turn.
+- `DateShiftOperator._delta` now derives its session delta from the
+  vault's 256-bit `session_key` rather than the caller-supplied
+  `session_id` (which may be sequential or timestamp-derived and
+  therefore enumerable). `rng_seed` still wins for reproducibility.
+- `_mint_unique` in the Faker operators no longer has an
+  undefined-variable fallback path when `cap <= 0`.
+
+### Added
+
+- Top-level exports for `Detector`, `Span`, `HFDetector`, `SessionStore`,
+  `VaultEntry`, `compute_anchor`, `wrap_pasp`, `Message` — the pieces
+  needed to implement custom detectors or stores without reaching into
+  internal submodules.
+- `py.typed` marker (PEP 561) so downstream type-checkers pick up our
+  annotations.
+- Four new regression tests in `tests/test_pasp.py` covering the
+  fixes above.
+- Unicode-alphabet property test (`test_unicode_mapping_char_by_char_matches_batch`)
+  exercising the streaming-equivalence theorem on multi-codepoint keys.
+
 ## [0.1.0] — 2026-04-22
 
 Initial release.

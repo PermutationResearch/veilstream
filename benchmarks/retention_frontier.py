@@ -141,13 +141,21 @@ async def one_call(
     err: str | None = None
     async with sem:
         try:
-            resp = await client.chat.completions.create(
-                model=spec.id,
-                messages=messages,  # type: ignore[arg-type]
-                max_tokens=spec.max_tokens,
-                temperature=0.3,
+            # Per-call timeout: some Venice endpoints occasionally hang.
+            # 60s is ample for non-reasoning and 120s for reasoning.
+            call_timeout = 120.0 if spec.reasoning else 60.0
+            resp = await asyncio.wait_for(
+                client.chat.completions.create(
+                    model=spec.id,
+                    messages=messages,  # type: ignore[arg-type]
+                    max_tokens=spec.max_tokens,
+                    temperature=0.3,
+                ),
+                timeout=call_timeout,
             )
             text = (resp.choices[0].message.content or "") if resp.choices else ""
+        except asyncio.TimeoutError:
+            err = f"timeout after {call_timeout}s"
         except Exception as exc:  # noqa: BLE001
             err = repr(exc)[:200]
     exact, bare, first = measure(text, wrapped, person)

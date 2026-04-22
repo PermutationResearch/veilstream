@@ -36,13 +36,23 @@ def _used_set(vault: VaultState, key: str) -> set[str]:
 
 
 def _mint_unique(gen: Any, used: set[str], cap: int = 64) -> str:
-    for _ in range(cap):
+    """Call ``gen()`` up to ``cap`` times looking for a value not already in
+    ``used``. If every attempt collides, return the last draw anyway — the
+    caller accepts at-most-cap uniqueness in exchange for bounded work."""
+    if cap <= 0:
+        cap = 1
+    candidate = str(gen())
+    if candidate not in used:
+        used.add(candidate)
+        return candidate
+    for _ in range(cap - 1):
         candidate = str(gen())
         if candidate not in used:
             used.add(candidate)
             return candidate
-    used.add(candidate)  # type: ignore[possibly-undefined]
-    return candidate  # type: ignore[possibly-undefined]
+    # Exhausted cap; accept the last (possibly duplicate) draw.
+    used.add(candidate)
+    return candidate
 
 
 @dataclass(slots=True)

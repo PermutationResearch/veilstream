@@ -180,6 +180,21 @@ def _word_strategy() -> st.SearchStrategy[str]:
     return st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=1, max_size=6)
 
 
+def _unicode_word_strategy() -> st.SearchStrategy[str]:
+    # Mix ASCII with multi-byte Latin-1 supplement + CJK Unified Ideographs so
+    # the PASP trie is exercised under multi-codepoint keys and values.
+    return st.text(
+        alphabet=(
+            "abcdefghijklmnopqrstuvwxyz"
+            "àáâäåæçèéêëìíîïñòóôöøùúûüýÿ"
+            "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"
+            "一二三四五六七八九十百千万"
+        ),
+        min_size=1,
+        max_size=6,
+    )
+
+
 @st.composite
 def _mappings(draw: st.DrawFn) -> dict[str, str]:
     count = draw(st.integers(min_value=0, max_value=6))
@@ -189,6 +204,19 @@ def _mappings(draw: st.DrawFn) -> dict[str, str]:
     result: dict[str, str] = {}
     for k in keys:
         v = draw(_word_strategy())
+        result[k] = v
+    return result
+
+
+@st.composite
+def _unicode_mappings(draw: st.DrawFn) -> dict[str, str]:
+    count = draw(st.integers(min_value=0, max_value=5))
+    keys = draw(
+        st.lists(_unicode_word_strategy(), min_size=count, max_size=count, unique=True)
+    )
+    result: dict[str, str] = {}
+    for k in keys:
+        v = draw(_unicode_word_strategy())
         result[k] = v
     return result
 
@@ -250,6 +278,22 @@ def test_empty_mapping_is_identity(text: str) -> None:
 @settings(max_examples=200, deadline=None)
 def test_char_by_char_matches_batch(data: tuple[str, dict[str, str]]) -> None:
     text, mapping = data
+    deanon = StreamDeanonymizer(mapping)
+    parts: list[str] = []
+    for ch in text:
+        parts.append(deanon.feed(ch))
+    parts.append(deanon.flush())
+    assert "".join(parts) == _one_shot(text, mapping)
+
+
+@given(mapping=_unicode_mappings(), text=st.text(min_size=0, max_size=60))
+@settings(max_examples=150, deadline=None)
+def test_unicode_mapping_char_by_char_matches_batch(
+    mapping: dict[str, str], text: str
+) -> None:
+    """Streaming-equivalence theorem holds for Unicode mapping keys too —
+    accented Latin, Greek, and CJK characters must not corrupt the trie's
+    per-codepoint walks."""
     deanon = StreamDeanonymizer(mapping)
     parts: list[str] = []
     for ch in text:

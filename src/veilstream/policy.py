@@ -84,9 +84,11 @@ class Policy:
 
     @classmethod
     def default(cls, *, faker_seed: int | None = None, url_salt: str = "veilstream") -> "Policy":
+        # Instance-level seeding — ``Faker.seed()`` is class-global and would
+        # race with any other Policy instance in the same process.
         faker = Faker()
         if faker_seed is not None:
-            Faker.seed(faker_seed)
+            faker.seed_instance(faker_seed)
         return cls(
             operators={
                 "private_person": FakerNameOperator(faker=faker),

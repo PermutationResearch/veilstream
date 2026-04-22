@@ -80,8 +80,14 @@ class Session:
     def pseudonymize(self, text: str) -> str:
         """Detect PII, mint pseudonyms, and return a safe version of ``text``.
 
-        Also stashes the pseudonymized user turn; it will be appended to
-        ``pseudonymized_history`` when ``record_assistant_turn`` is called.
+        Also stashes the pseudonymized user turn; it is appended to
+        ``pseudonymized_history`` when ``record_assistant_turn`` (or
+        ``deanonymize_stream``) is called. Calling ``pseudonymize``
+        twice in a row without an intervening assistant turn replaces
+        the pending user turn — the earlier call's turn is discarded.
+        This is intentional for "user edits their message" flows; if
+        you need both turns in history, call ``record_assistant_turn``
+        (with an empty string) between them.
         """
         if not text:
             self._pending_user = {"role": "user", "content": text}
@@ -131,21 +137,25 @@ class Session:
     ) -> AsyncIterator[str]:
         """Stream the LLM's pseudonymized output as deanonymized chunks.
 
-        On stream completion, auto-records the accumulated pseudonymized
-        output as the assistant turn (so the caller doesn't also need to
-        call ``record_assistant_turn``).
+        On stream completion — including early termination via exception
+        — auto-records the accumulated pseudonymized output as the
+        assistant turn, so a stream that errors halfway through still
+        commits a turn to history and does not leave ``_pending_user``
+        dangling for the next call.
         """
         deanon = StreamDeanonymizer(self._current_reverse_map(), max_buffer=self._max_buffer)
         raw_accum: list[str] = []
-        async for chunk in chunks:
-            raw_accum.append(chunk)
-            out = deanon.feed(chunk)
-            if out:
-                yield out
-        tail = deanon.flush()
-        if tail:
-            yield tail
-        self.record_assistant_turn("".join(raw_accum))
+        try:
+            async for chunk in chunks:
+                raw_accum.append(chunk)
+                out = deanon.feed(chunk)
+                if out:
+                    yield out
+            tail = deanon.flush()
+            if tail:
+                yield tail
+        finally:
+            self.record_assistant_turn("".join(raw_accum))
 
     # ----- vault inspection -----
 
@@ -244,9 +254,11 @@ class Session:
         return "".join(out)
 
     def _pseudonym_for(self, real: str, label: str) -> str:
-        existing = self._vault.get_pseudonym(label, real)
+        existing = self._vault.get_entry(label, real)
         if existing is not None:
-            return self._render(existing, reversible=True)
+            # Carry the stored reversibility — an irreversible entry must
+            # stay un-anchored even if this session is in anchored mode.
+            return self._render(existing.pseudonym, reversible=existing.reversible)
         result = self._policy.apply(real, label, self._vault)
         self._vault.remember(label, real, result.pseudonym, result.reversible)
         return self._render(result.pseudonym, reversible=result.reversible)
